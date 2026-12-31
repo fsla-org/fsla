@@ -75,6 +75,26 @@ def test_matched_wheels(tmp_path, monkeypatch):
         wheels._inspect(tmp_path / "changed.whl", "fsla", version)
 
 
+def test_release_runs_one_device_action_with_parallel_verdicts(tmp_path, monkeypatch):
+    query = b"""<query>
+        <rule name="//kernel:a"><label name="batch" value="//kernel:first"/></rule>
+        <rule name="//kernel:b"><label name="batch" value="//kernel:second"/></rule>
+        <rule name="//kernel:c"><label name="batch" value="//kernel:first"/></rule>
+        <rule name="//kernel:sanitize"><label name="venv" value="//env:venv"/></rule>
+    </query>"""
+    monkeypatch.setattr(release.subprocess, "run", lambda *args, **kwargs: release.subprocess.CompletedProcess(
+        args, 0, stdout=query))
+    monkeypatch.setattr(wheels, "verify", lambda path: None)
+    calls, checked = [], []
+    monkeypatch.setattr(release, "bazel", lambda *args: calls.append(args))
+    monkeypatch.setattr(release, "check_results", lambda path, labels: checked.append(labels))
+    release.device(tmp_path)
+    assert checked == [["//kernel:a", "//kernel:c"], ["//kernel:sanitize"], ["//kernel:b"]]
+    for args, labels in zip(calls, checked, strict=True):
+        assert f"--jobs={len(labels)}" in args
+        assert list(args[-len(labels):]) == labels
+
+
 def test_every_selected_release_test_must_pass(tmp_path):
     events = tmp_path / "events.jsonl"
 

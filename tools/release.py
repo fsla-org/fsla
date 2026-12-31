@@ -6,7 +6,7 @@ import hashlib
 import json
 import subprocess
 import sys
-from itertools import groupby
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,13 +22,20 @@ def bazel(*args: str) -> None:
     subprocess.run(["bazel", *args], check=True)
 
 
-def selected() -> list[str]:
-    # Unlike wildcard expansion, a query includes manual sanitizer and installed-package tests.
-    result = subprocess.run(["bazel", "query", "--noshow_progress", QUERY], check=True, text=True, stdout=subprocess.PIPE)
-    targets = sorted(result.stdout.splitlines())
-    if not targets:
+def selected() -> dict[str, list[str]]:
+    """Group CPU verdicts by their shared device action. A standalone test owns its own action."""
+    # The tag query includes manual sanitizer and installed-package tests.
+    result = subprocess.run(["bazel", "query", "--noshow_progress", "--output=xml", QUERY],
+                            check=True, stdout=subprocess.PIPE)
+    groups: dict[str, list[str]] = {}
+    for rule in ET.fromstring(result.stdout).findall("rule"):
+        target = rule.attrib["name"]
+        batch = rule.find("label[@name='batch']")
+        action = target if batch is None else batch.attrib["value"]
+        groups.setdefault(action, []).append(target)
+    if not groups:
         raise ValueError("no release tests selected")
-    return targets
+    return groups
 
 
 def check_results(events: Path, targets: list[str]) -> None:
@@ -92,20 +99,19 @@ def host(out: Path, optional: bool) -> None:
 def device(out: Path) -> None:
     directory = out / "wheels"
     wheels.verify(directory)
-    targets = selected()
+    groups = selected()
     attempt = uuid4().hex
     evidence = out / attempt
     evidence.mkdir()
-    # Limit the router's simultaneous worst-case reservations without splitting a kernel's shared oracle batches.
-    for i, (package, group) in enumerate(groupby(targets, lambda s: s.split(":")[0])):
-        labels = list(group)
-        print(f"{package}: {len(labels)} release tests", flush=True)
+    # Submit one device action at a time. Its independent verdicts can use all the group's slots.
+    for i, (action, labels) in enumerate(sorted(groups.items())):
+        print(f"{action}: {len(labels)} release tests", flush=True)
         events = evidence / f"{i}.jsonl"
-        bazel("test", "--config=release", "--gpu_work", "--jobs=1", f"--repo_env=FSLA_WHEEL_DIR={directory}",
+        bazel("test", "--config=release", "--gpu_work", f"--jobs={len(labels)}", f"--repo_env=FSLA_WHEEL_DIR={directory}",
               f"--@fsla_devtools//fsla_devtools/compare:rerun={attempt}", f"--build_event_json_file={events}", *labels)
         check_results(events, labels)
     wheels.verify(directory)
-    print(f"Passed all {len(targets)} release tests. Build events in {evidence}")
+    print(f"Passed all {sum(map(len, groups.values()))} release tests. Build events in {evidence}")
 
 
 def main() -> None:

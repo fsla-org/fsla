@@ -18,8 +18,9 @@ torch 2.13.0 and CUDA 13. The manual wheel workflow runs this same host command 
 The device phase needs a B200. It verifies the candidate against the current commit, queries
 the entire test graph for the `release` tag and runs the selection through Bazel. Selecting
 labels explicitly includes manual checks that wildcard test patterns omit. The command
-partitions the selection by package to bound the router's outstanding reservations. It requests
-fresh comparison batches and test results. A failed test or a missing successful test summary
+submits one comparison batch at a time and lets its CPU verdicts run in parallel. Bazel's
+declared batch dependency determines the group. Each standalone device test runs separately.
+The command requests fresh comparison batches and test results. A failed test or a missing successful test summary
 stops qualification. The build event files for each attempt stay under the output directory.
 Neither command creates a tag or publishes a package.
 
