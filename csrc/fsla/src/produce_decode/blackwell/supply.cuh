@@ -29,17 +29,6 @@ struct DecodePlace {
   }
 };
 
-//: The ring's copy a role is at, and the laps it has made: the supply and the projectors count the same copies.
-struct DecodeRing {
-  int at = 0;
-  unsigned lap = 0;
-
-  __device__ __forceinline__ void advance(const DecodeArguments& args) {
-    at = at + 1 == args.ring ? 0 : at + 1;
-    lap += at == 0;
-  }
-};
-
 //: @region supply
 template <class Bt>
 struct DecodeSupply {
@@ -51,7 +40,7 @@ struct DecodeSupply {
   __device__ __forceinline__ static void issue(const DecodeArguments& args,
                                                DecodeControlBlock& edges, const DecodeUnit& unit,
                                                const DecodePlace& place, int pass, int begin,
-                                               int end, bool leader, DecodeRing& ring,
+                                               int end, bool leader, resource::Ring& ring,
                                                Stamps& stamps, bool marked) {
     const CUtensorMap* states = &args.maps.states;
     const CUtensorMap* weights = args.maps.weights;
@@ -67,10 +56,9 @@ struct DecodeSupply {
 #pragma unroll 1
     for (int copy = begin; copy < end; ++copy) {
       const int c0 = copy * args.step[0], c1 = copy * args.step[1];
-      auto& edge = edges.stage[ring.at];
-      if (ring.lap != 0)
-        ops::mbar_wait_suspended(ops::smem_addr(&edge.released), (ring.lap - 1) & 1u);
-      const ops::SmemAddr base = S::stage(args, ring.at), full = ops::smem_addr(&edge.ready);
+      auto& edge = edges.stage[ring.stage()];
+      if (ring.lap) edge.reserve(ring.parity());
+      const ops::SmemAddr base = S::stage(args, ring.stage()), full = ops::smem_addr(&edge.ready);
       stamps.stamp(warpline::kIssue, DecodeStamps::kCopies,
                    marked && pass == 0 && copy < DecodeStamps::kCopiesStamped);
       const unsigned bytes = lines * stride * Layout::kLineBytes + (copy == 0 ? bias_bytes : 0u);
@@ -86,7 +74,7 @@ struct DecodeSupply {
       }
       //: The first copy alone carries the pass's bias boxes, including across the register grant.
       if (copy == 0 && bias_bytes != 0) {
-        const auto dst = S::bias(args, ring.at);
+        const auto dst = S::bias(args, ring.stage());
         const int column =
             args.route_start + place.head * args.routing_columns + unit.source + first * F::kOctet;
         const int gains = args.gain_start + place.head * args.gain_columns;
@@ -95,7 +83,7 @@ struct DecodeSupply {
         ops::stage_box_4d_if(dst + args.gain_offset, &args.maps.gain_bias,
                              gains - gains % F::kBiasGroup, 0, 0, 0, full, leader && gain);
       }
-      ring.advance(args);
+      ring.advance(args.ring);
     }
   }
 };

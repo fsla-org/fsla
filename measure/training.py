@@ -97,7 +97,8 @@ def describe(subject, fx: dict, launch: Launch, selections: list) -> tuple[Launc
     forward, read, write = training_bytes(context, strategy.forward, shape)
     return launch, {
         **plan,
-        "working_memory_model": "training-peak/v1", "estimated_forward_bytes": forward,
+        "working_memory_model": "training-peak/v2", "estimated_forward_bytes": forward,
+        "workspace_budget_bytes": strategy.memory_budget_bytes or plan["working_memory_bytes"],
         "estimated_read_first_bytes": read, "estimated_write_first_bytes": write,
         "forward_order": type(strategy.forward).__name__, "scan_order": type(strategy.backward).__name__,
         "workload": "training", "scope": subject.level, "phase": phase, "training_saves": True,

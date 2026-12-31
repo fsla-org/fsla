@@ -3,7 +3,7 @@
 """Immutable forward traversal and training scan choices."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 def _positive(name: str, value) -> int:
@@ -59,12 +59,15 @@ BackwardStrategy = ReadFirst | WriteFirst
 
 @dataclass(frozen=True, slots=True)
 class TrainingStrategy:
-    """One segmentation, with independently chosen forward traversal and backward scan order."""
+    """One segmentation and two traversal orders. An omitted budget uses this geometry's minimum peak."""
 
     forward: ForwardStrategy
     backward: BackwardStrategy
+    memory_budget_bytes: int | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
+        if self.memory_budget_bytes is not None:
+            _positive("memory_budget_bytes", self.memory_budget_bytes)
         if type(self.forward) not in (HeadFirst, TokenFirst):
             raise TypeError("forward must be HeadFirst or TokenFirst")
         if type(self.backward) not in (ReadFirst, WriteFirst):

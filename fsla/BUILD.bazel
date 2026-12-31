@@ -101,6 +101,7 @@ filegroup(
         "//fsla/ops:trace",
         "//fsla/ops:validation",
         "//fsla/ops:window",
+        "//fsla/ops:workspace",
         "//fsla/oracle:contract",
         "//fsla/oracle:init",
         "//fsla/oracle:naive",

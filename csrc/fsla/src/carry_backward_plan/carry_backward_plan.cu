@@ -85,10 +85,15 @@ Binding binding_of(int device, const std::vector<I64>& widths, const std::string
 }  // namespace
 
 std::vector<I64> bytes(I64 device, std::vector<I64> masked, std::vector<I64> widths,
-                       std::string consumer, std::vector<I64> descriptor) {
+                       std::string consumer, std::vector<I64> descriptor,
+                       std::optional<I64> allowance) {
   STD_TORCH_CHECK(device >= 0 && device <= std::numeric_limits<int>::max(), "invalid device index");
   const auto binding = binding_of(static_cast<int>(device), widths, consumer, descriptor);
-  return {binding.size(masked), alignof(plan::BackwardPlan)};
+  const auto payload = binding.size(masked);
+  constexpr I64 alignment = alignof(plan::BackwardPlan);
+  STD_TORCH_CHECK(!allowance || *allowance >= payload + alignment - 1,
+                  "carry backward plan allowance below minimum");
+  return {payload, alignment};
 }
 
 void run(Tensor workspace, Tensor density, std::vector<Tensor> masks, std::vector<I64> slots,

@@ -2,6 +2,12 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "device_test")
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//:__subpackages__"],
+)
 
 filegroup(
     name = "oracle_pair",
@@ -13,6 +19,23 @@ filegroup(
         "//fsla/ops:constants",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+device_test(
+    name = "test_readout_backward_device",
+    file = "test_readout_backward",
+    timeout = "short",
+    data = [
+        ":oracle_pair",
+        "//:library",
+        "//:pyproject.toml",
+        "//fsla/ops:backward",
+        "//fsla/ops:_ext",
+        "//fsla:layer",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
 )
 
 tree_part(

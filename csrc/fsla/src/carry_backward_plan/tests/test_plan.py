@@ -149,6 +149,14 @@ def test_plan_binding_refuses_invalid_geometry_and_slots():
     space = backward.plan_workspace(made, **opts)
     launch = backward.bind_carry_backward_plan(made, space, **opts)
     _, density, masks, slots, widths, consumer, words = launch.args
+    query = extension().carry_backward_plan_bytes
+    geometry = density.device.index, [3, 2], widths, consumer, words
+    assert tuple(query(*geometry)) == (space.numel(), 128)
+    for extra in (127, 128, 4096):
+        assert tuple(query(*geometry, space.numel() + extra)) == (space.numel(), 128)
+    for allowance in (-1, 0, space.numel(), space.numel() + 126):
+        with pytest.raises(RuntimeError, match="allowance below minimum"):
+            query(*geometry, allowance)
     with pytest.raises(RuntimeError, match="slot order"):
         extension().carry_backward_plan(space, density, masks[::-1], slots[::-1], widths, consumer, words)
     with pytest.raises(RuntimeError, match="repeated"):

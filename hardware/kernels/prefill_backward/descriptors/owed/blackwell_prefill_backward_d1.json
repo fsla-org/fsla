@@ -7,7 +7,6 @@
     "depth1"
   ],
   "owed": [
-    "readout_backward",
     "carry_backward_read",
     "carry_backward_write",
     "intra_backward"

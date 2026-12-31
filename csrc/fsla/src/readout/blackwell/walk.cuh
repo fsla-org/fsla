@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "common/atoms/warp.cuh"
+#include "common/row_divisor.cuh"
 
 namespace fsla::readout::blackwell {
 
@@ -22,18 +23,6 @@ inline constexpr unsigned kRowGroup = 16;
 inline constexpr unsigned kMaxChannels = 128;
 inline constexpr unsigned kNumFloats = kRowGroup * kMaxChannels;
 inline constexpr unsigned kMaxRows = kNumFloats / kPiece;
-
-//: The high product with floor((2^32 - 1) / size) misses the quotient by at most one.
-struct Stride {
-  unsigned size, reciprocal;
-
-  static constexpr Stride of(unsigned size) { return {size, ~0u / size}; }
-
-  __host__ __device__ constexpr unsigned quotient(unsigned index) const {
-    const auto q = static_cast<unsigned>((std::uint64_t{index} * reciprocal) >> 32);
-    return q + (index - q * size >= size);
-  }
-};
 
 struct Piece {
   unsigned row, group;
@@ -52,7 +41,7 @@ struct Run {
 
 struct Walk {
   unsigned tokens, rows;
-  Stride runs, heads, groups, blocks;
+  RowDivisor runs, heads, groups, blocks;
   unsigned whole, extra;
   Piece step;
   Destination destination;
@@ -66,10 +55,10 @@ struct Walk {
     const unsigned groups = channels / kPiece;
     return {tokens,
             rows,
-            Stride::of(runs),
-            Stride::of(heads),
-            Stride::of(groups),
-            Stride::of(blocks),
+            RowDivisor::of(runs),
+            RowDivisor::of(heads),
+            RowDivisor::of(groups),
+            RowDivisor::of(blocks),
             count / blocks,
             count % blocks,
             {ops::kBallotLanes / groups, ops::kBallotLanes % groups},

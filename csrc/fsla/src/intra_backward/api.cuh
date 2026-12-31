@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "common/torch_seam.cuh"
@@ -11,7 +12,8 @@ namespace fsla::intra_backward {
 
 std::vector<std::int64_t> bytes(std::int64_t device, std::vector<std::int64_t> masked,
                                 std::vector<std::int64_t> widths,
-                                std::vector<std::int64_t> descriptor);
+                                std::vector<std::int64_t> descriptor,
+                                std::optional<std::int64_t> allowance);
 
 void run(std::vector<Tensor> read, std::vector<Tensor> write, std::vector<Tensor> read_scale,
          std::vector<Tensor> write_scale, std::vector<Tensor> masks,

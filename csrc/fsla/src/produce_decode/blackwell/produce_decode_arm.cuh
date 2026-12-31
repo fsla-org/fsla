@@ -27,8 +27,7 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
   auto& edges = *S::Tiles::template get<DecodeControls>();
   if (warp == F::kSupply) {
     if (lane < F::kMaxRing) {
-      ops::mbar_init(ops::smem_addr(&edges.stage[lane].ready), 1);
-      ops::mbar_init(ops::smem_addr(&edges.stage[lane].released), F::kProjectors);
+      edges.stage[lane].initialize(1, F::kProjectors);
     }
     ops::async_fence();
     ops::warp_sync();
@@ -38,14 +37,14 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
   }
 
   //: A unit's hand-off to the solvers is a named barrier: a waiting warp is parked, and issues nothing.
-  int at = 0;
-  bool reused = false;
+  using Sums = resource::Stages<F::kSlots>;
   if (warp >= F::kFirstSolver) {
     constexpr int kRegisters = Stamp > 0 ? F::kStampedSolverRegisters : F::kSolverRegisters;
     ops::registers_down<kRegisters>();
     stamps.stamp(warpline::kPhaseBegin, T::kAwait);
 #pragma unroll 1
     for (int i = 0; i < place.units; ++i) {
+      const int at = Sums::stage(i);
       const auto& unit = args.unit[place.first + i];
       const bool marked = i < T::kUnits;
       stamps.stamp(warpline::kWaitBegin, T::kSums, marked);
@@ -56,10 +55,9 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
       DecodeSolve<Bt>::run(args, unit, place, S::slot(args, at), DecodeEdge::released(at),
                            warp - F::kFirstSolver, lane);
       stamps.stamp(warpline::kPhaseBegin, T::kAwait, marked);
-      at = at + 1 == F::kSlots ? 0 : at + 1;
     }
   } else {
-    DecodeRing ring;
+    resource::Ring ring;
     bool leader = false;
     int primed = 0;
     //: Before the first warpgroup takes its registers, supply can issue up to one ring of copies.
@@ -88,7 +86,8 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
       for (int i = 0; i < place.units; ++i) {
         const bool marked = i < T::kUnits;
         //: A slot's next unit waits for the solvers of the unit before it there.
-        if (reused) ops::rendezvous_group(DecodeEdge::released(at), F::kHandoffThreads);
+        const int at = Sums::stage(i);
+        if (i >= F::kSlots) ops::rendezvous_group(DecodeEdge::released(at), F::kHandoffThreads);
         stamps.stamp(warpline::kPhaseBegin, T::kProject, marked);
         DecodeProject<Bt>::run(args, edges, args.unit[place.first + i], S::slot(args, at),
                                place.head, warp, lane, args.batch - place.sequence > F::kOctet,
@@ -97,8 +96,6 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
         ops::rendezvous_arrive(DecodeEdge::ready(at), F::kHandoffThreads);
         stamps.stamp(warpline::kArrive, T::kSums, marked);
         stamps.stamp(warpline::kPhaseBegin, T::kAwait, marked);
-        at = at + 1 == F::kSlots ? 0 : at + 1;
-        reused = reused || at == 0;
       }
     }
   }

@@ -38,7 +38,8 @@ struct Issue {
     const unsigned ones = S::line(ops::smem_addr(operands.ones));
     const auto one = ops::MatrixDescriptor::k_planes(ones, zeros - ones);
     //: `g` counts the run's tiles, pair after pair: every hand-off of a tile runs on across a pair's end.
-    unsigned index = 0, lap = 0, g = 0;
+    unsigned g = 0;
+    resource::Ring ring;
 
 #pragma unroll 1
     for (int p = 0; p < run.pairs; ++p) {
@@ -46,18 +47,18 @@ struct Issue {
 #pragma unroll 1
       for (int c = 0; c < args.layout.tiles; ++c, ++g) {
         const auto& tile = args.layout.tile[c];
-        auto& lines = edges.bias[g & 1];
-        const unsigned biases = S::line(ops::smem_addr(operands.bias[g & 1]));
+        auto& lines = edges.bias[BiasStages::stage(g)];
+        const unsigned biases = S::line(ops::smem_addr(operands.bias[BiasStages::stage(g)]));
         const auto bias = ops::MatrixDescriptor::k_planes(biases, zeros - biases);
         const auto instruction = ops::TensorInstruction::bf16_shared(tile.n, Layout::kBlockTokens);
-        ops::mbar_wait_suspended(ops::smem_addr(&lines.ready), (g >> 1) & 1);
+        lines.acquire(BiasStages::parity(g));
 #pragma unroll 1
         for (int s = 0; s < args.stages; ++s) {
-          auto& slot_edges = edges.slot[index];
-          const ops::SmemAddr slot = stages + index * slot_bytes;
+          auto& slot_edges = edges.slot[ring.stage()];
+          const ops::SmemAddr slot = stages + ring.stage() * slot_bytes;
           const auto weights =
               ops::MatrixDescriptor::k(S::line(slot + args.blocks * S::kBlockBytes));
-          ops::mbar_wait_suspended(ops::smem_addr(&slot_edges.ready), lap & 1);
+          slot_edges.acquire(ring.parity());
 
           static_for<Layout::kMaxBlocks>([&](auto b) {
             constexpr int kBlock = decltype(b)::value;
@@ -65,7 +66,7 @@ struct Issue {
             const ops::TensorAddress d{Tensor::accumulator(tensor, kBlock)};
             const bool live = issuer && kBlock < at.live;
             if (s == 0 && g) {
-              ops::mbar_wait_suspended(ops::smem_addr(&accumulator.released), (g - 1) & 1);
+              accumulator.reserve(Accumulator::parity(g));
               ops::after_tensor_handoff();
             }
             const auto hidden = ops::MatrixDescriptor::k(S::line(slot + kBlock * S::kBlockBytes));
@@ -80,12 +81,9 @@ struct Issue {
               ops::commit_tensor(ops::smem_addr(&accumulator.ready), issuer);
             }
           });
-          if (s == args.stages - 1) ops::commit_tensor(ops::smem_addr(&lines.released), issuer);
-          ops::commit_tensor(ops::smem_addr(&slot_edges.released), issuer);
-          if (++index == static_cast<unsigned>(args.ring)) {
-            index = 0;
-            ++lap;
-          }
+          if (s == args.stages - 1) ops::commit_tensor(ops::smem_addr(&lines.free), issuer);
+          ops::commit_tensor(ops::smem_addr(&slot_edges.free), issuer);
+          ring.advance(args.ring);
         }
       }
     }

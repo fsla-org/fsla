@@ -50,7 +50,9 @@ Let U count writers and K count physical token words of 32 bits. For each masked
 charge its aligned digit width. Charge every read term for a read level present in any
 term. Let P be the sum over both sides and Q the sum for the contraction side only. Reserve
 U × (256 + 4K(P+Q)) bytes aligned to 128. Check every size and reject an invalid span
-before launch. No allocation depends on density or the selected tile sizes.
+before launch. The [workspace allowance](../../interface/execution.md#workspace-allowances)
+must cover the fixed payload plus 127 alignment bytes. A larger allowance leaves
+the payload unchanged. No allocation depends on density or the selected tile sizes.
 
 Each 256-byte record begins with a carry plan and continues with a scan layout. Records
 precede projected words in mask slot order, followed by contraction support. Each present

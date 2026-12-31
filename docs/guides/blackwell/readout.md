@@ -99,3 +99,37 @@ independent work ready to issue.
 Two trips hold 18 input words per lane. The compiled kernel uses 54 registers per lane, or 13,824
 register words per CTA before allocation rounding. The 24 slots and barriers use 221,376 bytes
 of shared memory, limiting the B200 to one CTA per SM.
+
+## Backward
+
+The [normalization derivative](../../specs/kernels/prefill-backward.md) overwrites two FP32
+gradients and an optional reciprocal plane. Each warp works independently. For a subgroup of W lanes the CTA covers 128/W tokens,
+which divides the physical tile of 64. The grid's x axis enumerates these CTA tiles. The y and z
+axes enumerate the flattened batch and writer. A surplus CTA in the last z slice exits uniformly.
+
+1. Divide the plane index by the writer count once using the host-supplied reciprocal and a
+   correction. A lane addresses four channels of one token. Saved planes and output use consecutive
+   head-major rows. The packed BF16 cotangent uses token-major rows.
+2. Load the mass, a 16-byte numerator vector and an 8-byte cotangent vector into registers.
+   Lanes outside the physical channel width and tokens outside the logical range substitute zeros.
+   The loaded mass broadcasts within a subgroup. Each lane computes the same reciprocal locally.
+3. Store the four scaled cotangents. Form four normalized FP32 values and two pairwise dot products.
+   Add the pairs, then halve the XOR distance from W/2 through one. Only the first lane in each
+   subgroup writes the scalar derivative and, when requested, the reciprocal.
+   Padding tokens receive a zero reciprocal. No CTA barrier, atomics or cross-warp handoff is needed.
+
+At C=64 a warp covers two tokens. Its numerator load reads 512 bytes, the
+cotangent reads 256 bytes, and it stores 512 bytes of vector seeds. The two masses and two
+scalar derivatives add 16 bytes. A full row moves 10 C + 8 bytes without the reciprocal
+and 10 C + 12 with it.
+Direct loads avoid shared staging of single-use vectors. An independent warp supplies the
+next ready work while another waits on memory or its shuffle tree. The reduction has four
+shuffle-add steps at this width. Physical channel widths just above a subgroup boundary
+leave some lanes contributing zero, with 18 of 32 useful at C=72.
+
+Each register fragment stays local through its last product or shuffle. The caller keeps both
+gradient planes live for the carry scans. After their last use of the vector gradient the caller
+can release it. Intra keeps the packed cotangent, reciprocal and scalar gradient. It applies the
+reciprocal after the score dot product. Split execution regenerates the seeds on the second
+visit and requests the reciprocal only then. Ordinary caller-stream ordering protects storage
+reuse across launches. No CTA credit or shared staging is needed for the seed kernel.

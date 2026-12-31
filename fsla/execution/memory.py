@@ -20,6 +20,7 @@ from fsla.execution.strategies import (
 )
 from fsla.ops import backward
 from fsla.ops.produce import hidden_copy_bytes
+from fsla.ops.workspace import together
 
 
 class _StepTooLarge(InfeasibleStrategy):
@@ -56,8 +57,7 @@ def working_memory_bytes(context: ExecutionContext, strategy: ExecutionStrategy)
         if not isinstance(strategy, TrainingStrategy):
             raise TypeError("training requires a TrainingStrategy")
         shape = _shape(context, strategy.forward)
-        forward, read, write = training_bytes(context, strategy.forward, shape)
-        return max(forward, read if isinstance(strategy.backward, ReadFirst) else write)
+        return training_schedule(context, strategy, shape)[0]
     return max(_phase_bytes(context, strategy, _shape(context, strategy)))
 
 
@@ -97,17 +97,17 @@ def _workspace(c, sequences, heads, logical, segmented):
                                   c.value_width, logical, segmented, c.training.edges, device_index(c.device))
 
 
-def _scan_peak(c, p, read_first):
+def _scan_peak(c, p, read_first, *, budget=None, visits=None):
     """A short writer block can select an arm with a larger scratch requirement."""
-    return max(_block_peak(c, p, read_first, b, h)
+    return max(_block_peak(c, p, read_first, b, h, budget, visits)
                for b in {p.block_sequences, c.batch % p.block_sequences or p.block_sequences}
                for h in {p.block_heads, c.write_heads % p.block_heads or p.block_heads})
 
 
-def _block_peak(c, p, read_first, sequences, heads):
+def _block_peak(c, p, read_first, sequences, heads, budget, visits):
     """Peak additional bytes of one block. Only the first visit retains destinations.
 
-    Equal full segments have increasing retention on pass one and decreasing retention on
+    During search, equal full segments have increasing retention on pass one and decreasing retention on
     pass two. Evaluate the maximum of each run, plus the tail, in traversal order.
     """
     writers = sequences * heads
@@ -116,14 +116,28 @@ def _block_peak(c, p, read_first, sequences, heads):
     per_write = 4 * writers * (width + channels)
     replay = writers * c.state_bytes_per_head if p.steps > 1 else 0
     reverse = 4 * writers * prod(c.widths) * (channels + 1) if p.steps > 1 else 0
-    groups = []
-    if p.steps > 1:
-        groups.append((p.tokens, p.steps - 1))
-    groups.append((c.length - (p.steps - 1) * p.tokens, 1))
+    if visits is None:
+        # Only the maximum of each equal-length run matters during the geometry search.
+        groups = [(0, p.tokens, p.steps - 1)] if p.steps > 1 else []
+        start = (p.steps - 1) * p.tokens
+        groups.append((start, c.length - start, 1))
+    else:
+        # A different number of pending gradients is live at each actual visit.
+        groups = [(start, stop - start, 1) for start, stop in p.bounds(c.length)]
     retained = peak = 0
+
+    def charge(live_bytes, *requirements):
+        nonlocal peak
+        if visits is None:
+            peak = max(peak, live_bytes + sum(r.minimum.reserved for r in requirements))
+            return ()
+        selected = together(budget - live_bytes, *requirements)
+        peak = max(peak, live_bytes + sum(w.reserved for w in selected))
+        return selected
+
     for first, ascending in ((True, read_first), (False, not read_first)):
         state = replay if ascending else reverse
-        for length, count in (groups if ascending else reversed(groups)):
+        for start, length, count in (groups if ascending else reversed(groups)):
             scratch = _workspace(c, sequences, heads, length, p.steps > 1)
             physical = _physical(length)
             own = physical * (per_read if ascending else per_write)
@@ -135,27 +149,25 @@ def _block_peak(c, p, read_first, sequences, heads):
             if first:
                 retained += own * (count - 1)
             live = state + retained
+            readout = intra = producer = ()
             if first or p.steps > 1:
-                peak = max(peak, live + seeds + cotangent + reciprocal + scratch.readout)
-            scan = scratch.read if ascending else scratch.write
+                readout = charge(live + seeds + cotangent + reciprocal, scratch.readout)
             local = cotangent + reciprocal if finish else 0
-            peak = max(peak, live + own + seeds + local + scan)
+            scan = charge(live + own + seeds + local, *(scratch.read if ascending else scratch.write))
             if first:
                 retained += own
             else:
-                copy = _input_bytes(c, sequences, length)
-                peak = max(peak, live + own + local + 4 * writers * physical + scratch.intra,
-                           live + own + copy + scratch.producer)
+                intra = charge(live + own + local + 4 * writers * physical, scratch.intra)
+                producer = charge(live + own + _input_bytes(c, sequences, length), scratch.producer)
                 retained -= count * other
+            if visits is not None:
+                visits[sequences, heads, start, first] = backward.Visit(
+                    readout[0] if readout else None, scan, intra[0] if intra else None, producer[0] if producer else None)
     return peak
 
 
-def training_bytes(c: ExecutionContext, strategy: ForwardStrategy, p: _StepShape, sizes=None) -> tuple[int, int, int]:
-    """Forward, read-first backward and write-first backward allocation bounds.
-
-    Include all saves even during the last forward step and retained-graph backward.
-    The same host queries size scratch for the corresponding numerical bindings.
-    """
+def _training_base(c, strategy, p, sizes):
+    """Forward peak and fixed backward bytes, including retained graph saves."""
     training = c.training
     if training is None:
         raise ValueError("expected a training context")
@@ -184,12 +196,36 @@ def training_bytes(c: ExecutionContext, strategy: ForwardStrategy, p: _StepShape
         live = operands + joint + writers * density
     forward = vectors + max(live + forward_state + max(counts + copy, workspace + factors), retained + result)
     projection = vectors + result + training.output_weight
+    fixed = retained + projection + vectors + training.accumulation if training.edges else projection
+    return forward, fixed
+
+
+def training_bytes(c: ExecutionContext, strategy: ForwardStrategy, p: _StepShape, sizes=None) -> tuple[int, int, int]:
+    """Minimum forward, read-first and write-first peaks before any optional scratch expansion."""
+    forward, fixed = _training_base(c, strategy, p, sizes)
+    training = c.training
     if not training.edges:
-        return forward, projection, projection
-    fixed = retained + projection + vectors + training.accumulation
+        return forward, fixed, fixed
     read_first = fixed + max(_scan_peak(c, p, True), training.returned)
     write_first = fixed + max(_scan_peak(c, p, False), training.returned)
     return forward, read_first, write_first
+
+
+def training_schedule(c: ExecutionContext, strategy: TrainingStrategy, p: _StepShape) -> tuple[int, dict]:
+    """Freeze per-visit workspace choices before production. Keep tensor allocation in the ops."""
+    forward, fixed = _training_base(c, strategy.forward, p, None)
+    read_first = isinstance(strategy.backward, ReadFirst)
+    minimum = max(forward, fixed)
+    if c.training.edges:
+        minimum = max(minimum, fixed + max(c.training.returned, _scan_peak(c, p, read_first)))
+    budget = strategy.memory_budget_bytes if strategy.memory_budget_bytes is not None else minimum
+    if budget < minimum:
+        raise InfeasibleStrategy(f"training requires at least {minimum} working bytes, budget is {budget}")
+    visits = {}
+    if not c.training.edges:
+        return minimum, visits
+    peak = _scan_peak(c, p, read_first, budget=budget - fixed, visits=visits)
+    return max(minimum, fixed + peak), visits
 
 
 def _priced(c: ExecutionContext, strategy: ForwardStrategy, sizes) -> tuple[int, ExecutionStrategy]:

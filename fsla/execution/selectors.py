@@ -3,6 +3,7 @@
 """Picklable prefill selectors with explicit objectives and constraints."""
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import partial
 
 from fsla.execution.context import ExecutionContext
@@ -80,6 +81,8 @@ def _maximize(context, *, budget, min_tokens, min_heads, orders, sizes=None):
             if tokens is not None and tokens > longest:
                 longest = tokens
                 _, best = _priced(context, _candidate(context, order, heads, tokens), sizes)
+                if isinstance(best, TrainingStrategy):
+                    best = replace(best, memory_budget_bytes=budget)
                 if tokens == context.length:
                     return best
     if best is None:

@@ -20,7 +20,8 @@ input strides and base address modulo 16, value widths
 forward or `projected` for the endpoint before the output projection. `stateful` records a supplied live state.
 The selector returns one immutable `ExecutionStrategy`. For inference it returns a
 `ForwardStrategy`, either `HeadFirst` or `TokenFirst`. For a call with `context.training` set
-it returns `TrainingStrategy(forward, backward)`. The forward strategy sets the limits and
+it returns `TrainingStrategy(forward, backward, memory_budget_bytes=None)`. The optional
+byte limit is keyword-only. The forward strategy sets the limits and
 traversal. The backward strategy is `ReadFirst()` or `WriteFirst()`. Both scans reuse the
 forward segmentation. The layer honors both choices without consulting the selector again.
 Execution and working memory estimation use the same calculation for the step count, tokens per step,
@@ -108,8 +109,9 @@ the FP64 reference are outside the model. A fitting estimate cannot guarantee ph
 ### Training storage
 
 A [training call](../kernels/prefill-backward.md) passes the selector the requested projection
-edges and their FP32 accumulation and return sizes. The separate training estimate in
-`fsla/execution/memory.py::training_bytes` covers the larger of the two phase bounds.
+edges and their FP32 accumulation and return sizes. The three bounds in
+`fsla/execution/memory.py::training_bytes` price forward and each scan order at minimum scratch.
+The selected peak is the larger of the forward and chosen backward bounds after scratch planning.
 Both traversals assemble the full vector result before output projection. The estimate
 counts immutable saves across all blocks and ranges, including joint sums, residuals, maxima,
 gains, per-range density and shared masks.
@@ -146,6 +148,34 @@ the corresponding planner and numerical workspace together. Release d_num after 
 last scan on this visit. Intra retains d_den, both gradient families and its workspace. During the projection pullback charge its workspace and hidden input preparation,
 after releasing the seeds. The hidden gradient accumulates into its final FP32 storage.
 Take the largest simultaneous live set over these phases.
+
+### Workspace allowances
+
+The layer selects logical ranges, writer blocks and scan order. Each op owns its physical
+schedule, scratch layout, allocation and lifetime. Fixed workspace, including the forward
+carry plan, has a single legal size. The layer never hands an op a shared allocation.
+
+1. Price candidate geometry using only the minimum legal scratch for each op. Include
+   every simultaneous allocation and its alignment overhead. Preserve the regular
+   parallelism constraints and selector tie order.
+2. Set the whole-call budget to the user's bound for the longest-fitting selector, or
+   to the minimum achievable peak for the minimum-memory selector. Both return that
+   bound in the training strategy. A custom strategy with no bound gets the minimum
+   for its chosen geometry and order. Reject an insufficient bound before production.
+3. Freeze choices for the selected traversal. At each visit subtract the bytes of
+   all other live allocations from the budget. Repeated visits of the same shape can
+   have different allowances as pending gradients accumulate or are released. The
+   planner and numerical scan share one allowance. Reserve the scan minimum, let the
+   planner choose, then offer the remainder to the scan. Disjoint phases can each
+   use the full headroom available while they run.
+4. Store only the chosen sizes and alignments with the execution plan. Each pullback
+   gets fresh private scratch from the op binders. Captured replays preserve allocation
+   addresses and stream dependencies. The modeled peak counts chosen backing bytes,
+   even when an op leaves part of its allowance unused.
+
+The [backward workspace queries](../kernels/prefill-backward.md#workspace-and-destinations)
+use host metadata. Neither search nor binding consults free GPU memory. Extra scratch
+cannot change the layer's traversal, logical operands, numerical contract or outputs.
 
 ### Geometry and search
 

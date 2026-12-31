@@ -98,8 +98,18 @@ the scan consumer. The producer receives logical widths, solve codes and gain sl
 Requested gradient bits are in its descriptor. Neither actual density nor device data
 can be required for sizing. An unserved descriptor must refuse the query.
 
+The final optional argument after the descriptor is an allowance in total backing
+bytes. An omitted allowance or None asks for the minimum legal allocation. A supplied
+allowance asks for the op's preferred plan within that bound. Zero is a real limit.
+The minimum must satisfy the implementation's execution requirements for this geometry.
+A fixed-size op returns the same plan for every sufficient allowance. The host refuses
+a result below the minimum or above the allowance. Account for overlapping allocations
+using the [layer policy](../interface/execution.md#workspace-allowances).
+
 Return two integers in order, the payload size in bytes and its positive power-of-two
-alignment. A served entry using no scratch returns zero bytes and alignment one.
+alignment. The descriptor, declaration facts and selected payload size must uniquely
+determine the native schedule. The kernel validates the supplied view and derives that
+schedule from its extent. A standalone binding without a layer plan uses the minimum. A served entry using no scratch returns zero bytes and alignment one.
 For a nonempty payload the binder reserves size plus alignment minus one bytes,
 then passes an aligned contiguous uint8 view of exactly the payload size. The base
 allocation stays live through the call. A scan's plan and numerical scratch are
@@ -113,6 +123,31 @@ destinations in caller-stream order. Parameter slices keep their packed layout.
 For an already contiguous, 16-byte-aligned cotangent covering the physical tile
 and all channels, readout uses the supplied rows directly. Otherwise the layer
 packs the current segment with zero token and channel padding.
+
+### Readout backward
+
+The Blackwell entry serves the isolated normalization derivative at each depth. Other unavailable
+entries still withhold a composed pullback. There is no external workspace. Each row belongs to
+one subgroup of 2, 4, 8, 16 or 32 lanes, the smallest that covers C at four channels per lane.
+The 128-thread CTA processes consecutive tokens of one writer. Groups never share a row.
+All lanes take part in the subgroup reduction, including lanes with a zero contribution.
+
+The joint planes, packed cotangent and outputs are contiguous. Vector bases require 16-byte
+alignment and scalar bases FP32 alignment. Outputs must be disjoint from one another and all
+inputs. Ignore saved rows beyond the logical length. A logical row with zero mass still gives
+d_num = dy / epsilon. The reciprocal plane uses exactly the same FP32 inverse as both seeds.
+
+The [warp program](../../guides/blackwell/readout.md) reconstructs the FP32 quotient from immutable
+sums and uses the forward reciprocal. With finite FP32 intermediates and nonnegative mass, let
+u = 2^-24, q = 2^-149, m = den + epsilon, and gamma(n) = n u / (1 − n u). The FP64 comparison
+charges at most four u for the rounded reciprocal even at the largest finite mass, two for epsilon
+and the addition, and rounding of the products. Use gamma(6) times |r| for the reciprocal.
+Use gamma(9) times |d_num| plus q/2 on nonzero
+cotangents. For d_den charge both reciprocal uses, the quotient and dot products, two local additions,
+up to five shuffle additions and the final multiplication. Use gamma(24) times sum(|dy num|) / m².
+Allow q (1 + (sum |dy| + 2 C) / m) for underflow in the reconstructed quotient, products, tree
+and result. An identically zero product magnitude requires exact zero. These bounds apply to
+individual seeds before either scan. They do not bound overflow or the composed gradient.
 
 ### Planner binding
 

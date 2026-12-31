@@ -13,7 +13,8 @@ namespace fsla::produce_prefill_backward {
 std::vector<std::int64_t> bytes(std::int64_t device, std::vector<std::int64_t> widths,
                                 std::vector<std::int64_t> codes,
                                 std::vector<std::int64_t> gain_slots,
-                                std::vector<std::int64_t> descriptor);
+                                std::vector<std::int64_t> descriptor,
+                                std::optional<std::int64_t> allowance);
 
 void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain_bias, Tensor v_W,
          std::vector<Tensor> read, std::vector<Tensor> write, std::vector<Tensor> read_scale,

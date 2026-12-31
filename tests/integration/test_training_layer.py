@@ -18,7 +18,7 @@ from tests.oracle.tolerances import BACKWARD_DIAGNOSTIC
 
 pytestmark = pytest.mark.cuda
 _OWED = pytest.mark.requires_kernel("carry_backward_read", "carry_backward_write",
-                                    "intra_backward", "readout_backward", "produce_prefill_backward")
+                                    "intra_backward", "produce_prefill_backward")
 
 
 def _tail(layer, hidden, strategy):

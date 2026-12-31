@@ -46,6 +46,7 @@ filegroup(
         "//fsla/ops:backward",
         "//fsla/ops:init",
         "//fsla/ops:produce",
+        "//fsla/ops:workspace",
         ":context",
         ":geometry",
         ":init",
