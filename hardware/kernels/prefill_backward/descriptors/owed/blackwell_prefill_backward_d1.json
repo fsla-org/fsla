@@ -8,7 +8,6 @@
   ],
   "owed": [
     "carry_backward_plan",
-    "readout_backward",
     "carry_backward_read",
     "carry_backward_write",
     "intra_backward"

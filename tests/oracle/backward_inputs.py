@@ -33,7 +33,7 @@ def _subject(call):
     return call.results()
 
 
-def pair(kernel: str, reference, slots: tuple[str, ...], *, boundary: bool = False) -> Pair:
+def pair(kernel: str, reference, slots: tuple[str, ...], *, boundary: bool = False, rules=None) -> Pair:
     """Expand each per-level output into the slots exposed by the native binding."""
     keys = []
     for slot in slots:
@@ -42,7 +42,7 @@ def pair(kernel: str, reference, slots: tuple[str, ...], *, boundary: bool = Fal
         else:
             keys.append(slot)
     return Pair(name=kernel, cells=layer_cells, prepare=partial(_prepare, kernel, boundary), subject=_subject,
-                reference=reference, slots=dict.fromkeys(keys, BACKWARD_DIAGNOSTIC))
+                reference=reference, slots=rules if rules is not None else dict.fromkeys(keys, BACKWARD_DIAGNOSTIC))
 
 
 def high_levels(made, tokens: int) -> tuple:

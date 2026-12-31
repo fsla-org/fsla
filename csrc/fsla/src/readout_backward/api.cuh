@@ -10,6 +10,8 @@
 
 namespace fsla::readout_backward {
 
+std::vector<std::vector<std::int64_t>> arms();
+
 std::vector<std::int64_t> bytes(std::int64_t device, std::vector<std::int64_t> descriptor);
 
 void run(Tensor num, Tensor den, Tensor dy, Tensor dn, Tensor dd, std::optional<Tensor> r,
