@@ -9,10 +9,10 @@
 
 namespace fsla::carry {
 
-//: Each rank has a private transfer binding and a checkpoint that outlives
-//: either phase. All fields are warp-uniform. The coordinates stay disjoint.
+//: The warp-uniform checkpoint survives phase changes. Transfer bindings
+//: end with their instruction and need no shared storage.
 struct RankRecord {
-  uint4 transfer, shape, window;
+  uint4 window;
   unsigned completed, position, flip, reserved;
 };
 
@@ -27,7 +27,7 @@ struct ScanControl {
   }
 };
 
-static_assert(sizeof(ScanControl) == plan::CarryBlock::kControlBytes);
+static_assert(sizeof(ScanControl) <= plan::CarryBlock::kControlBytes);
 
 struct ScanClock {
   unsigned windows;

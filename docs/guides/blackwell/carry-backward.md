@@ -101,13 +101,19 @@ including a live digit that rounded to zero in both stored planes.
 
 ### Register lifetimes
 
-Each rank owns 64 control bytes within the existing control region. Two vectors keep
-the digit binding for the current deposit instruction. The third saves the window and
-team. Its last words hold the contraction parity and page cursor over a deposit.
-Synchronize the warp after the elected store and before reusing the window. The deposit
-issuer saves three vectors and one word in the team's scratch after the second page.
-The same issuer consumes that record before replacing it. No new storage is live
-between phases.
+Each deposit rank binds the tensor maps, aligned digit origins, landing addresses
+and transfer sizes once per instruction. Keep those values in registers across
+packet repeats. Consecutive packets advance the token origin. Explicit packets
+supply new token IDs using a packed list origin and stride held across repeats.
+Rebind for the next instruction, which can use a different bank, term or token
+representation.
+
+Each rank owns a 32-byte checkpoint within the existing control region. One vector
+saves the window and team. The remaining words hold contraction parity and the page
+cursor over a deposit. Synchronize the warp after the elected store and before
+reusing the window. The deposit issuer saves three vectors and one word in the
+team's scratch after the second page. The same issuer consumes that record before
+replacing it. No new storage is live between phases.
 
 An outside factor needs no more than two byte selectors. Keep the selector pairs
 together with one octet bit per level and the shared pitch bit. Derive each outside

@@ -59,14 +59,8 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
   projection.use(layout, phase.address.y, digits);
   DigitTransfer<Levels> transfer{};
   transfer.bind(projection, args.writers.maps, identity);
-  unsigned maps = 0;
   unsigned x[Levels];
-  static_for<Levels>([&](auto i) {
-    if constexpr (Compact)
-      maps |= (projection.source[i].gather + unsigned(identity) * DigitMaps::kWidths) << (8 * i);
-    else
-      x[i] = ops::taken_here(projection.source[i].panel.x);
-  });
+  static_for<Levels>([&](auto i) { x[i] = ops::taken_here(projection.source[i].panel.x); });
   auto rows = FoldValues::Rows::bind(args.writers, lane, slice * kParts + part, origin,
                                      Reverse ? writer : row);
   if (!owner.supplies(lane)) rows.scale = InstructionBatch::kPacket;
@@ -74,58 +68,26 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
   const unsigned bar = phase.address.w;
   const auto coord = Compact ? 0u : ops::taken_here(coords + 4 * (rows.scale >> owner.paired));
   const bool writes = ops::taken_here((rows.scale < InstructionBatch::kPacket) & !identity);
-  const auto cached = ops::smem_addr(&arena) + selector_offset + ScanControl::rank(team, rank);
-  if constexpr (Compact) {
-    ops::store_shared_u128_if(cached, {maps, digits, phase.address.y, owner.paired}, issuer);
-    ops::store_shared_u128_if(cached + offsetof(RankRecord, shape),
-                              {transfer.leading_stride, transfer.group_bytes, coords, bar}, issuer);
-    ops::warp_sync();
-  }
   const auto start = [&](const FoldValues& v, FoldPacket pkt, unsigned count) {
     const auto field = Compact ? ops::taken_here(coords) + 4 * (rows.scale >> owner.paired) : coord;
     ops::store_shared_u32_if(field, v.coordinate, writes);
     ops::async_fence();
     ops::warp_sync();
     if (contributes && count && issuer) {
-      if constexpr (Compact) {
-        DigitTransfer<Levels> local;
-        const auto plan = ops::load_shared_v4(cached);
-        const auto transfer_info = ops::load_shared_v4(cached + offsetof(RankRecord, shape));
-        const auto keys = plan.x;
-        const auto origin_bytes = plan.y;
-        const auto pitch = plan.w ? 8 * 32 : 16 * 32;
-        const auto base = plan.z;
-        unsigned columns[Levels];
-        static_for<Levels>([&](auto i) {
-          local.handle[i] = args.writers.maps.slots + ((keys >> (8 * i)) & 31);
-          local.raw[i] = base + i * pitch;
-          columns[i] = (origin_bytes >> (8 * i)) & 240;
-        });
-        local.leading_stride = transfer_info.x;
-        local.group_bytes = transfer_info.y;
-        local.start(columns, count, identity, origin + pkt.first, transfer_info.z, transfer_info.w);
-      } else {
-        transfer.start(x, count, identity, origin + pkt.first, coords, bar);
-      }
+      transfer.start(x, count, identity, origin + pkt.first, coords, bar);
     }
     ops::warp_sync();
   };
+  const auto lists = Compact ? ops::taken_here(phase.control.w) : phase.control.w;
   const auto initial = Compact ? 0u : ops::taken_here(FoldPacket::consecutive(run.first, lane));
   const auto packet = [&](unsigned turn, unsigned at) {
     const auto count = min(InstructionBatch::kPacket, max(at, length) - at);
-    const FoldPackets ids{phase.control.w & 255, phase.control.w >> 8};
-    unsigned pair;
-    if constexpr (Compact) {
-      const auto ordinal = ops::taken_here(at);
-      pair = FoldPacket::consecutive(ordinal >> 4, lane);
-      if (!identity && count) {
-        const auto fields = ops::load_shared_v4(ops::smem_addr(&worker.scratch.fold[rank].control));
-        const FoldPackets local{fields.w & 255, fields.w >> 8};
-        pair = item.pair(local.packet(turn), index() >> 2, true);
-      }
-    } else {
-      pair = FoldPacket::advance(initial, turn);
-      if (!identity && count) pair = item.pair(ids.packet(turn), lane >> 2, true);
+    auto pair = Compact ? FoldPacket::consecutive(ops::taken_here(at) >> 4, lane)
+                        : FoldPacket::advance(initial, turn);
+    if (!identity && count) {
+      const auto packed = Compact ? ops::taken_here(lists) : lists;
+      const FoldPackets ids{packed & 255, packed >> 8};
+      pair = item.pair(ids.packet(turn), index() >> 2, true);
     }
     return FoldPacket{pair, at, count};
   };
