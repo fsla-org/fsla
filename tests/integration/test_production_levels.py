@@ -300,6 +300,18 @@ def _flat64(logits: torch.Tensor) -> torch.Tensor:
         logits.shape[0] * logits.shape[2], logits.shape[1], logits.shape[3]).double()
 
 
+def _oracle_solve(logits, layout, *, support):
+    """Record sparse support before gain and quantization. Tied reads reuse the write mask."""
+    reads, writes = oracle_factor_levels(logits, layout)
+    for level, write in enumerate(writes):
+        if layout.mask_rows[-1][level]:
+            support[0, level] = write > 0
+        for g in range(layout.read_terms):
+            if layout.mask_rows[g][level] and layout.read_columns(g, level) is not None:
+                support[g + 1, level] = reads[level][g::layout.read_terms] > 0
+    return reads, writes
+
+
 @_CUDA
 @pytest.mark.parametrize("alpha", [1.5, 2.0])
 def test_producer_production_path_matches_its_oracle_path(monkeypatch, alpha, capsys):
@@ -328,7 +340,7 @@ def test_producer_production_path_matches_its_oracle_path(monkeypatch, alpha, ca
     # Match the fused projection's operand dtype while keeping the original draw for the FP64 comparison.
     production = _run_producer({**production_params, "x": production_params["x"].bfloat16()}, layout)
     # Only the FP64 composition uses the independent solver.
-    monkeypatch.setattr(composition, "routing_levels", oracle_factor_levels)
+    monkeypatch.setattr(composition, "routing_levels", _oracle_solve)
     oracle = _run_producer(oracle_params, layout)
 
     #: THE ENVELOPE RE-DERIVES with the projection's operand class, it is not widened.

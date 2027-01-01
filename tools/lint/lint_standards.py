@@ -907,6 +907,7 @@ def _python_env_reads(text: str) -> tuple[list[tuple[int, str]], list[tuple[int,
 #: Environment variables one of the tree's processes sets for a child it starts. Never a setting: the parent resolved
 #: the value (from the dev config or from its own state) and the child must use exactly that value.
 _HANDOFFS = {
+    "FSLA_WHEEL_INPUTS": "the test tier's declared wheel archives in its runfiles (the tier's repos)",
     "FSLA_DEV_CONFIG": "which config directory a child reads (set by a check of the commit from the checkout's "
     "`.bazel/dev-config`, the front door's link; by a test tier to the machine's or its platform's backend's "
     "config, an input; or by a test; never by a setting)",

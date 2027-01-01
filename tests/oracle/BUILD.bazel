@@ -385,6 +385,7 @@ filegroup(
 
 dir_device_test(
     name = "test_training_reference",
+    tags = ["release"],
     dir = "oracle",
     data = [
         ":layer_training",

@@ -5,7 +5,7 @@
 [project]
 name            = "fsla"
 dynamic         = ["version"]
-description     = "Factored Sparse Linear Attention — fused CUDA kernels with a built supported matrix"
+description     = "Factored Sparse Linear Attention for stateful inference in PyTorch"
 readme          = "README.md"
 license         = { file = "LICENSE" }
 requires-python = ">=3.10"

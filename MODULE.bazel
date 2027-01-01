@@ -15,7 +15,7 @@ bazel_dep(name = "rules_oci", version = "2.3.0")
 bazel_dep(name = "fsla_devtools", version = "0.1.0")
 git_override(
     module_name = "fsla_devtools",
-    commit = "c496de4da538c163be3863a0e87eea0a8a22d914",
+    commit = "97c852823de822b04f290689fb084acb24e52870",
     remote = "https://github.com/fsla-org/fsla-devtools.git",
 )
 
@@ -135,3 +135,7 @@ oci.pull(
     platforms = ["linux/amd64"],
 )
 use_repo(oci, "devbox_base", "devbox_base_linux_amd64")
+
+#: The installed-package checks consume artifacts from a separate, completed wheel build.
+qualification_wheels = use_repo_rule("//bazel/repo:qualification.bzl", "qualification_wheels")
+qualification_wheels(name = "fsla_wheels")

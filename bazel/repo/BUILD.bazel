@@ -1,0 +1,9 @@
+"""Local release inputs for isolated installation checks."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
