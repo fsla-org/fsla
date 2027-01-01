@@ -1,6 +1,7 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
 // Test-only launch over the physical planes of one saved producer call.
+#include <algorithm>
 #include <array>
 #include <stdexcept>
 #include <exception>
@@ -164,7 +165,8 @@ extern "C" const char* hidden_pullback(const int* shape, std::int64_t stride, vo
 
 //: The two parameter families share a grid but never a destination row.
 extern "C" const char* weight_pullback(const int* shape, std::int64_t stride, void* z,
-                                       void* x, const float* dv, float* dr, float* dw,
+                                       void* x, const float* dv, float* dr, float* dw, float* partials,
+                                       std::int64_t allowance, unsigned wanted,
                                        cudaStream_t stream) {
   static thread_local std::string error;
   try {
@@ -178,7 +180,7 @@ extern "C" const char* weight_pullback(const int* shape, std::int64_t stride, vo
         || values < 2 || values % 2 || routed < 1 || routed > INT32_MAX - Layout::kStepK
         || pitch != Layout::rounded(routed, Layout::kStepK)
         || stride < std::int64_t{logical} * hidden || stride % Layout::kColumnGranule
-        || stride > Layout::kMaxMapStride / 2 || (!dr && !dw) || width <= 0)
+        || stride > Layout::kMaxMapStride / 2 || (!dr && !dw) || width <= 0 || !wanted || wanted > bw::Weight::kMaxSlices || allowance < 0 || (allowance && !partials))
       return "invalid weight geometry";
     bw::Weight args{};
     if (dr)
@@ -200,7 +202,15 @@ extern "C" const char* weight_pullback(const int* shape, std::int64_t stride, vo
     args.columns = fsla::RowDivisor::of(1 + (hidden - 1) / width);
     args.route_tiles = dr ? 1 + (routed - 1) / Layout::kBlockTokens : 0;
     const unsigned value_tiles = dw ? 1 + (values - 1) / Layout::kBlockTokens : 0;
-    const auto blocks = std::int64_t{args.columns.size} * (args.route_tiles + value_tiles);
+    const std::int64_t elements = std::int64_t{values} * hidden;
+    const auto funded = allowance / sizeof(float) / elements;
+    args.slices = dw ? std::min<std::uint64_t>({wanted, static_cast<unsigned>(tiles), funded + 1}) : 1;
+    args.slice_tiles = tiles / args.slices;
+    args.extra_tiles = tiles % args.slices;
+    args.partials = partials;
+    args.value_tiles = fsla::RowDivisor::of(value_tiles ? value_tiles : 1);
+    const auto blocks =
+        std::int64_t{args.columns.size} * (args.route_tiles + std::int64_t{value_tiles} * args.slices);
     if (blocks > INT32_MAX) return "weight grid too large";
     const bool vector = (!dw || values % 4 == 0) &&
         (reinterpret_cast<std::uintptr_t>(dv) | reinterpret_cast<std::uintptr_t>(dr)

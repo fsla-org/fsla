@@ -9,11 +9,11 @@ import torch
 from csrc.fsla.src.produce_prefill_backward.tests.activation_subject import bind, image_launch
 
 
-def projection(x, z, dv, dr, dw, width, capacity, routed):
+def projection(x, z, dv, dr, dw, width, capacity, routed, *, slices=1, allowance=0):
     image = Path(__file__).resolve().parents[5] / "tests" / "pullback_probe.so"
     run = ctypes.CDLL(str(image)).weight_pullback
     run.restype = ctypes.c_char_p
-    run.argtypes = [ctypes.c_void_p, ctypes.c_int64] + [ctypes.c_void_p] * 6
+    run.argtypes = [ctypes.c_void_p, ctypes.c_int64] + [ctypes.c_void_p] * 6 + [ctypes.c_int64, ctypes.c_uint, ctypes.c_void_p]
     b, logical, hidden = x.shape
     tokens, pitch = z.shape[1:]
     values = dv.flatten(2).shape[-1]
@@ -35,13 +35,20 @@ def projection(x, z, dv, dr, dw, width, capacity, routed):
             raise ValueError("invalid weight accumulator")
         sources.append(dst)
     stride = x.stride(0) if b > 1 else logical * hidden
+    if not 1 <= slices <= 8 or allowance < 0:
+        raise ValueError("invalid value split request")
+    plane = values * hidden * 4
+    extra = min(allowance // plane, slices - 1, capacity - 1) if dw is not None else 0
+    partials = torch.empty((extra, values, hidden), device=x.device, dtype=torch.float32)
+    sources.append(partials)
     calls = []
     for first in range(0, b * tokens // 64, capacity):
         count = min(capacity, b * tokens // 64 - first)
         args = (ctypes.c_int * 9)(b, logical, hidden, routed, values, pitch, first, count, width)
         calls.append((args, stride, z.data_ptr() + first * 64 * pitch * z.element_size(),
                       x.data_ptr(), dv.data_ptr(), None if dr is None else dr.data_ptr(),
-                      None if dw is None else dw.data_ptr()))
+                      None if dw is None else dw.data_ptr(),
+                      partials.data_ptr() if extra else None, extra * plane, slices))
 
     def call():
         stream = torch.cuda.current_stream(sources[0].device).cuda_stream
@@ -72,13 +79,15 @@ def timed(cell, params):
     routed = dr.numel() // dr.shape[-1]
     pitch = (routed + 15) // 16 * 16
     z = scratch[:2 * b * t * pitch].view(torch.bfloat16).view(b, t, pitch)
-    call = projection(inputs["x"], z, inputs["values"], dr, dw, params["width"], capacity, routed)
+    slices = params.get("slices", 1)
+    call = projection(inputs["x"], z, inputs["values"], dr, dw, params["width"], capacity, routed,
+                      slices=slices, allowance=(slices - 1) * dw.numel() * dw.element_size())
 
     def reset():
         dr.zero_()
         dw.zero_()
 
     reset()
-    facts = dict(subject="producer_weight", cell=cell.name, width=params["width"],
+    facts = dict(subject="producer_weight", cell=cell.name, width=params["width"], slices=slices,
                  device=torch.cuda.get_device_name(), torch=torch.__version__)
     return Timed(launch=call, built=facts, reset=reset)

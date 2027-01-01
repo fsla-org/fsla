@@ -90,11 +90,12 @@ struct ProjectionTile {
   }
 
   //: @region weight_supply
-  __device__ __forceinline__ void supply(const Weight& a, Edges& e, bool route, bool leader) const {
+  __device__ __forceinline__ void supply(const Weight& a, Edges& e, bool route, bool leader,
+                                         unsigned offset, unsigned count) const {
     resource::Visit<kDepth> cursor;
 #pragma unroll 1
-    for (unsigned j = 0; j < a.tiles; ++j) {
-      const unsigned flat = a.first_tile + j;
+    for (unsigned j = 0; j < count; ++j) {
+      const unsigned flat = a.first_tile + offset + j;
       const unsigned batch = a.sequence_tiles.quotient(flat);
       const unsigned token = (flat - batch * a.sequence_tiles.size) * kK;
       auto& slot = e.copy[cursor.stage()];
@@ -168,8 +169,8 @@ struct ProjectionTile {
 
   //: @region convert
   template <int Words, class Input>
-  __device__ __forceinline__ void convert(const Input& a, Edges& e, unsigned warp,
-                                          unsigned lane) const {
+  __device__ __forceinline__ void convert(const Input& a, Edges& e, unsigned warp, unsigned lane,
+                                          unsigned offset, unsigned steps) const {
     using Ring = resource::Stages<kDepth>;
     constexpr unsigned kRuns = kK / kWords;
     constexpr unsigned kRowsPerLoad = kLanes / kRuns;
@@ -179,9 +180,9 @@ struct ProjectionTile {
     unsigned count, skipped, origin, channel;
     bool present;
     if constexpr (kParameter) {
-      count = a.tiles;
+      count = steps;
       skipped = 0;
-      origin = a.first_tile * kK + first % kK;
+      origin = (a.first_tile + offset) * kK + first % kK;
       channel = row + first / kK * kK;
       present = true;
     } else {
@@ -248,8 +249,8 @@ struct ProjectionTile {
 
   //: @region drain
   template <int Words>
-  __device__ __forceinline__ void drain(float* batch_base, bool present, unsigned token,
-                                        unsigned logical, unsigned hidden, Edges& e,
+  __device__ __forceinline__ void drain(float* batch_base, bool present, bool additive,
+                                        unsigned token, unsigned logical, unsigned hidden, Edges& e,
                                         unsigned tensor, unsigned warp, unsigned lane) const {
     const unsigned group = lane % kGroups;
     const unsigned u = lane / kGroups;
@@ -271,7 +272,7 @@ struct ProjectionTile {
           const unsigned t = token + u + i * kStride;
           const bool live = valid && t < logical;
           dest[b][i] = batch_base + (live ? std::int64_t{t} * hidden + col : 0);
-          old[b][i] = load<Words>(dest[b][i], live ? kWords : 0);
+          old[b][i] = load<Words>(dest[b][i], live && additive ? kWords : 0);
         });
       });
 
@@ -317,9 +318,19 @@ struct ProjectionTile {
     const unsigned tile_row = a.columns.quotient(blockIdx.x);
     unsigned row = tile_row;
     bool route = false;
+    unsigned slice = 0, offset = 0, steps = 0;
     if constexpr (kParameter) {
       route = tile_row < a.route_tiles;
-      if (!route) row -= a.route_tiles;
+      steps = a.tiles;
+      if (!route) {
+        row -= a.route_tiles;
+        slice = a.value_tiles.quotient(row);
+        row -= slice * a.value_tiles.size;
+        const unsigned base = a.slice_tiles;
+        const unsigned extra = a.extra_tiles;
+        offset = slice * base + (slice < extra ? slice : extra);
+        steps = base + (slice < extra);
+      }
     }
     const auto start = ops::smem_addr(Tiles::template get<Pairs>());
     const ProjectionTile tile{row * kRows, (blockIdx.x - tile_row * a.columns.size) * kColumns,
@@ -342,7 +353,7 @@ struct ProjectionTile {
     if (warp == kSupply) {
       const bool leader = ops::elect_issuer();
       if constexpr (kParameter)
-        tile.supply(a, e, route, leader);
+        tile.supply(a, e, route, leader, offset, steps);
       else {
         tile.supply<true>(a, e, cursor, leader);
         tile.supply<false>(a, e, cursor, leader);
@@ -351,9 +362,9 @@ struct ProjectionTile {
       const bool leader = ops::elect_issuer();
       if constexpr (kParameter) {
         if (route)
-          tile.issue<true, true>(a.tiles, e, cursor, leader, {tensor});
+          tile.issue<true, true>(steps, e, cursor, leader, {tensor});
         else
-          tile.issue<false, true>(a.tiles, e, cursor, leader, {tensor});
+          tile.issue<false, true>(steps, e, cursor, leader, {tensor});
       } else {
         tile.issue<true>(a.route_stages, e, cursor, leader, {tensor});
         ops::mbar_arrive_if(ops::smem_addr(&e.completion.issued), leader);
@@ -363,15 +374,19 @@ struct ProjectionTile {
     } else {
       const unsigned first = tile.row + warp * kLanes;
       if constexpr (kParameter) {
-        if (!route) tile.convert<Words>(a, e, warp, lane);
-        tile.drain<Words>(route ? a.route : a.value, true, first, route ? a.routed : a.values,
-                          a.hidden, e, tensor, warp, lane);
+        if (!route) tile.convert<Words>(a, e, warp, lane, offset, steps);
+        float* dst = route ? a.route : a.value;
+        const auto words = std::int64_t{a.values} * a.hidden;
+        if (slice) dst = a.partials + (slice - 1) * words;
+        tile.drain<Words>(dst, true, slice == 0, first, route ? a.routed : a.values, a.hidden, e,
+                          tensor, warp, lane);
       } else {
-        tile.convert<Words>(a, e, warp, lane);
+        tile.convert<Words>(a, e, warp, lane, 0, 0);
         const unsigned batch = a.sequence.quotient(a.first + first);
         const unsigned token = a.first + first - batch * a.sequence.size;
         auto* dst = ops::pin_address(a.dx + (first < a.rows ? batch * a.batch_stride : 0));
-        tile.drain<Words>(dst, first < a.rows, token, a.logical, a.hidden, e, tensor, warp, lane);
+        tile.drain<Words>(dst, first < a.rows, true, token, a.logical, a.hidden, e, tensor, warp,
+                          lane);
       }
     }
     ops::rendezvous();

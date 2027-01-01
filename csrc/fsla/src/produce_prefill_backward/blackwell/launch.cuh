@@ -50,10 +50,13 @@ struct Hidden {
 };
 
 struct Weight {
+  //: FIXED by the maximum number of independent partial loads in the finish.
+  static constexpr unsigned kMaxSlices = 8;
   CUtensorMap z, x;
   const float* dv;
-  float *route, *value;
-  RowDivisor columns, sequence_tiles;
+  float *route, *value, *partials;
+  RowDivisor columns, sequence_tiles, value_tiles;
+  unsigned slices, slice_tiles, extra_tiles;
   unsigned first_tile, tiles, route_tiles, routed, hidden, values;
 };
 

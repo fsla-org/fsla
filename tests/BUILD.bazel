@@ -357,6 +357,12 @@ write_file(
                 "allow": 2,
                 "reason": "The two compiler TMEM deallocation traps are on the error paths at CTA exit.",
             },
+            {
+                "kernel": "fsla::produce_prefill_backward::blackwell::weight_kernel<",
+                "rule": "expansion_wide_integer",
+                "allow": 1,
+                "reason": "One offset into the partial planes at the drain boundary. Plane sizes retain the full parameter address width.",
+            },
         ],
     })],
 )

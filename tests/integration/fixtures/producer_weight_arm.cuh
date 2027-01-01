@@ -15,6 +15,25 @@ __global__ __launch_bounds__((WeightProgram<Cc, Width>::kThreads), 2) void weigh
   WeightProgram<Cc, Width>::template run<Words>(a);
 }
 
+template <unsigned Threads>
+__global__ __launch_bounds__(Threads) void weight_finish(float* out, const float* partials,
+                                                         std::int64_t elements, unsigned count) {
+  const auto at = std::int64_t{blockIdx.x} * Threads + threadIdx.x;
+  if (at >= elements) return;
+  float sum = out[at];
+  float held[Weight::kMaxSlices - 1];
+  static_for<Weight::kMaxSlices - 1>([&](auto i) {
+    const bool live = i < count;
+    const auto* src = partials + at + (live ? elements * i : 0);
+    held[i] = __uint_as_float(
+        ops::load_global_u32_if(reinterpret_cast<const std::uint32_t*>(src), live, 0));
+  });
+  static_for<Weight::kMaxSlices - 1>([&](auto i) {
+    if (i < count) sum += held[i];
+  });
+  out[at] = sum;
+}
+
 template <int Words, int Width>
 cudaError_t launch_weight(const Weight& args, unsigned blocks, cudaStream_t stream) {
   using Program = WeightProgram<arch::kArch, Width>;
@@ -28,7 +47,17 @@ cudaError_t launch_weight(const Weight& args, unsigned blocks, cudaStream_t stre
   config.blockDim = dim3(Program::kThreads);
   config.dynamicSmemBytes = bytes;
   config.stream = stream;
-  return stamp_rows::launch_kernel<0>(config, kernel, "weight_kernel", args);
+  const auto launched = stamp_rows::launch_kernel<0>(config, kernel, "weight_kernel", args);
+  if (launched != cudaSuccess || args.slices == 1) return launched;
+
+  constexpr unsigned kFinishThreads = 128;
+  const auto elements = std::int64_t{args.values} * args.hidden;
+  config.blockDim = dim3(kFinishThreads);
+  config.gridDim = dim3(1 + (elements - 1) / kFinishThreads);
+  config.dynamicSmemBytes = 0;
+  return stamp_rows::launch_kernel<0>(config, weight_finish<kFinishThreads>, "weight_finish",
+                                     args.value, static_cast<const float*>(args.partials),
+                                     elements, args.slices - 1);
 }
 
 }  // namespace fsla::produce_prefill_backward::blackwell

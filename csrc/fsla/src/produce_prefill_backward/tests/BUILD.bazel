@@ -240,6 +240,22 @@ _WEIGHT_CELLS = BACKWARD_CLIMB + [BACKWARD_TIMING[-1]]
     split_store = True,
 ) for width in [64, 128]]
 
+[timing_entry(
+    name = "split_" + cell,
+    bundle = ":weight_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.weight_subject:timed",
+    params = json.encode({"width": 128, "slices": 8 if cell == BACKWARD_TIMING[-1] else 4}),
+    tags = ["manual"],
+) for cell in _WEIGHT_CELLS]
+
+device_session(
+    name = "time_split",
+    members = {cell: ":split_" + cell for cell in _WEIGHT_CELLS},
+    needs = TIME_NEEDS,
+    split_store = True,
+)
+
 device_sanitize(
     name = "sanitize_weight",
     tests = [
@@ -248,6 +264,7 @@ device_sanitize(
         "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[3-64-case5]",
         "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[2-128-case1]",
         "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[3-128-case6]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_value_split[3-128-4]",
     ],
     needs = DEVICE_NEEDS,
     memory_gb = SANITIZE_MEMORY_GB,

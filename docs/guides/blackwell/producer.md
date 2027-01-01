@@ -607,3 +607,13 @@ BF16 half-vector. Conversion starts on the first visit, so its publication
 and reuse phases follow the same ordinal as supply and issue. Routing
 tiles have no conversion dependency. The final tensor commit releases
 the accumulator for the same warp-private relayout as the hidden gradient.
+
+The weight diagnostic can split value tiles into contiguous token slices.
+The residual workspace allowance pays for one FP32 partial plane per
+additional slice. Each slice covers its share of the physical panel,
+with one extra token tile for each of the first slices when needed.
+Slice zero adds into the destination. The remaining slices write
+disjoint partials without loading prior destination values. The
+caller stream orders the finish after all projection CTAs. Each finish
+thread loads the partials for one element, adds them in slice order
+and stores once. The partial planes can be reused after that finish.
