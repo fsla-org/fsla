@@ -223,8 +223,15 @@ def _kernel_carried(subject: str, spec, stamp_level: int = 0) -> bool:
 def _build(name: str, spec, stamp_level: int):
     """The subject `name` on the cell `spec`, handed to devtools' timing system as a launch, which times it with its stopwatch
     (`fsla_devtools.timing.stopwatch`: each call a CUDA graph replay, its GPU time, and a traced replay's kernel windows)."""
-    import torch
     from fsla_devtools.timing import Timed
+
+    launch, cell = prepare_arm(name, spec, stamp_level)
+    return Timed(launch=launch.call, built=cell, reset=launch.reset, outside_allocator=launch.outside_allocator)
+
+
+def prepare_arm(name: str, spec, stamp_level: int = 0):
+    """The admitted launch and facts before timing drops the setup-only input handles."""
+    import torch
 
     from fsla.ops._ext import extension
     from hardware import registry
@@ -249,7 +256,7 @@ def _build(name: str, spec, stamp_level: int):
             "sm": registry.device_arch(props.major, props.minor),
             "torch": torch.__version__}
     cell.update(facts)
-    return Timed(launch=launch.call, built=cell, reset=launch.reset, outside_allocator=launch.outside_allocator)
+    return launch, cell
 
 
 def _layer_fixture(spec):

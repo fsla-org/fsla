@@ -55,6 +55,8 @@ cpu_test(
 cpu_test(
     name = "test_training_subjects",
     data = [
+        "training_checks.py",
+        "//measure:provider.py",
         "//:pyproject.toml",
         "//fsla/execution:memory",
         "//fsla/execution:prefill",

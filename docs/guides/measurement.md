@@ -436,3 +436,18 @@ Compare numerator and mass at every boundary. Decode from a copy of the penultim
 the final range and its last 64 outputs. Decode one fresh token from the independent terminal fold.
 The provisional screen uses 1% relative L2 per component and exact zero at zero reference norm.
 This isolates stored-state error. Full prefill validation also requires the production read path.
+
+### Training replay
+
+The training instrument in `measure/tests/training_checks.py` checks the measured phase at full
+length. One graph runs with the original input, a zero input and the restored input. Forward
+replay must track the changed eager output. Backward and the combined step change the output
+gradient and require zero gradients for a zero cotangent. Backward reuses its saved forward.
+Each pass checks finiteness and records the number of differing elements and maximum absolute
+difference per tensor. Atomic reductions can change addition order even between ordinary calls.
+
+The numerical comparison uses a short sequence drawn from the beginning, middle and end of
+the fixture. Eager execution and replay each meet the same per-element stored-operand FP64
+bounds. Their mutual difference is bounded by the sum of their allowances. The backward
+output is its saved forward. Coverage is representative. Full-length replay diagnostics do
+not establish full-length FP64 accuracy.

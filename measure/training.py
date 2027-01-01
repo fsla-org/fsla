@@ -49,7 +49,12 @@ def fixture(fx: dict, *, with_dy: bool = True) -> TrainingCall:
 @torch.enable_grad()
 def build(fx: dict, *, phase: str) -> Launch:
     """One untimed public forward verifies the training path and prepares the backward-only graph."""
-    call = fixture(fx, with_dy=phase != "forward")
+    return phase_launch(fixture(fx, with_dy=phase != "forward"), phase)
+
+
+@torch.enable_grad()
+def phase_launch(call: TrainingCall, phase: str) -> Launch:
+    """Run the same phase on the timed draw and on the compact oracle inputs."""
     initial = call.forward()
     if phase == "forward":
         return Launch(call=torch.enable_grad()(call.forward), inputs=(call.x,))

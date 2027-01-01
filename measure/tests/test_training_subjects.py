@@ -129,3 +129,47 @@ def test_unserved_training_fails_in_eager_setup(monkeypatch, phase):
     with pytest.raises(KernelNotBuilt, match="missing numerical backward"):
         prepare(SUBJECTS[f"layer_training_{phase}_stateless"],
                 dict(cell=cell, x=torch.zeros(cell.B, cell.tokens, cell.hidden_size, dtype=torch.bfloat16)))
+
+
+@pytest.mark.parametrize("phase", ["forward", "backward", "step"])
+@pytest.mark.parametrize("stale", [False, True])
+def test_replay_must_follow_changed_inputs_and_restore_them(monkeypatch, phase, stale):
+    from measure.tests import training_checks as checks
+    from measure.training import phase_launch
+
+    data = TrainingCall(Layer(), torch.ones(1, 2, 8, requires_grad=True), torch.ones(1, 2, 8))
+    launch = phase_launch(data, phase)
+    original = launch.inputs[-1].detach().clone()
+
+    def capture(entry):
+        result = entry.call()
+
+        def replay():
+            if not stale:
+                fresh = entry.call()
+                with torch.no_grad():
+                    for key, actual in checks._outputs(result, phase, data.targets()).items():
+                        actual.copy_(checks._outputs(fresh, phase, data.targets())[key])
+        return SimpleNamespace(replay=replay), result
+
+    monkeypatch.setattr(checks, "_capture", capture)
+    built = dict(phase=phase, gradient_targets=list(data.targets()))
+    if stale:
+        with pytest.raises(AssertionError, match="changed input|zero cotangent"):
+            checks._replay(launch, built)
+    else:
+        assert set(checks._replay(launch, built)) == {"original", "zero", "restored"}
+    assert torch.equal(launch.inputs[-1], original)
+
+
+def test_both_executions_must_pass_the_oracle():
+    from measure.tests.training_checks import _check, _difference
+    from tests.oracle.tolerances import TrainingCell
+
+    reference = torch.tensor([1.0], dtype=torch.float64)
+    cell = TrainingCell(magnitudes=torch.tensor([0.125]), narrow=False)
+    assert _check("output", reference + 0.125, reference - 0.125, reference, cell)["passed"]
+    for a, b in [(0.0, 0.25), (0.25, 0.0), (0.25, 0.25)]:
+        assert not _check("output", reference + a, reference + b, reference, cell)["passed"]
+    with pytest.raises(AssertionError, match="nonfinite"):
+        _difference(reference, reference * float("nan"))
