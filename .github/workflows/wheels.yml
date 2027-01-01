@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: fsla-org/fsla-devtools/.github/actions/graph@eda000840481036dd87c1795e493eaaa865e28d8
+      - uses: fsla-org/fsla-devtools/.github/actions/graph@338d5e9ca68c42bced2bdd8d29abb68be2ad00bc
       - name: Prepare the local cache directory
         run: mkdir -p "$HOME/.cache/fsla/nativelink"
       - name: Qualify the candidate on the host
