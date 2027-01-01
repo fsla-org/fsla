@@ -27,6 +27,12 @@ all four streams. Team t serves stream t and, when present, t+2. The
 window's old state is captured before its first update. The image contains s contiguous
 BF16 channels and a separate scalar mass word per leaf.
 
+Both scans include the [forward digit-line charge](../carry_plan/blackwell.md#selection)
+in box growth. Ascending uses the forward visit prices at the full value width.
+Descending uses the channel share and exchanges the two prices because it deposits
+read terms and contracts the writer. Its final comparison of local and distributed
+tiles uses its own packet, gather and gradient costs.
+
 Ascending replay deposits the writer's values and contracts the entry snapshot with the
 output seeds. Preserve the [forward planner](../carry_plan/blackwell.md) deposit geometry,
 token order and packet grouping. Reproduce forward state storage transitions at segment

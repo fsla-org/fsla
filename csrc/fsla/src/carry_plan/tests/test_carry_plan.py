@@ -107,6 +107,42 @@ def test_dense_ties_grow_by_bucket_then_storage_order(widths, small_box, large_b
 
 
 @pytest.mark.cuda
+@pytest.mark.parametrize(("dv", "write_byte", "read_byte", "wide"), [
+    (32, 74, 52, False),
+    (32, 75, 53, True),
+    (64, 53, 35, False),
+    (64, 54, 36, True),
+    (72, 50, 32, False),
+    (72, 51, 33, True),
+])
+def test_one_digit_line_per_level_moves_the_visit_threshold(dv, write_byte, read_byte, wide):
+    """The adjacent density bytes straddle the switch from a single line to the whole box."""
+    widths = (16, 16)
+    _, fold, read, _, _ = _check(widths, dv, 65, [[255, read_byte], [write_byte, 255]],
+                                 absent={(0, 0), (1, 1)})
+    assert read == (widths if wide else (16, 1))
+    assert fold == (widths if wide else (1, 16))
+
+
+@pytest.mark.cuda
+def test_read_terms_share_one_tile_while_the_write_keeps_a_single_line():
+    widths = (16, 16)
+    density = [[255, b] for b in (38, 39, 38, 38)] + [[38, 255]]
+    _, fold, read, _, _ = _check(widths, 64, 65, density, absent={(g, 0) for g in range(4)} | {(4, 1)})
+    assert fold == (1, 16)
+    assert read == widths
+
+
+@pytest.mark.cuda
+def test_digit_transfer_cost_affects_box_growth_before_tile_selection():
+    """Both sides seed level zero. The write saves more weighted visits by growing level two."""
+    box, fold, read, _, _ = _check((16, 16, 16), 64, 65, [[255, 54, 0], [255, 0, 72]])
+    assert box == (16, 2, 16)
+    assert fold == (16, 1, 16)
+    assert read == (16, 2, 1)
+
+
+@pytest.mark.cuda
 def test_growth_follows_permuted_storage_order_within_each_bucket():
     box, fold, read, f_order, r_order = _check((64, 64, 64), 64, 65, [[255] * 3] * 2, order=(1, 0, 2))
     assert fold == read == box == (16, 2, 16)

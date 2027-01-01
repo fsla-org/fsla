@@ -74,6 +74,13 @@ The geometry code owns legality, deterministic ties and plan encoding. One compi
 scores tiles and divides spare capacity. The carry sees its results only. No policy parameter enters the public
 descriptor. Runtime structure uses the generated uniform cases of the selected arm.
 
+For D levels and value width d, the fixed price per token visit is
+W = 2d + 16D for a write and Q = 4(d+1) + 16D for a read term.
+The write gathers BF16 values. The read reduces FP32 values and one denominator.
+Both fetch at least one aligned 16-byte line of digits per level, including
+levels without a mask. The line charge estimates reuse and does not predict
+physical traffic after sharing or caching.
+
 1. **Estimate visits.** For a masked level with [density byte](../../interface/density.md) b, set p = (b+1)/256.
    For an extent e start at q(1) = p and double by q(2e) = q(e)(2−q(e)). Use q = 1 for unmasked levels.
    For the write and each read term the predicted visits per token across the topology are the product over levels of
@@ -83,7 +90,7 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
    coincide. For a shared read order rank by mean hit probability over the read terms. Resolve ties by storage
    order, innermost first. Two distinct lines need 256 leaves, which fit whenever there are two levels.
    Until volume V is reached, consider each legal doubling. On each side estimate the drop in visits enabled
-   by that extent. Weight writer visits by 2d and term visits by 4(d+1), counting the denominator once.
+   by that extent. Weight the drop in writer visits by W and the drop in term visits by Q.
    Add both benefits. Only credit a reduction in visits the side's preferred tile actually uses. Take the
    largest benefit. For equal benefits prefer the smallest growth bucket, then the innermost
    level in storage order. A level's bucket is floor(log₂(e) / K) for its **current** extent e.
@@ -94,16 +101,16 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
 3. **Choose execution tiles.** Within the box each side starts with its batch line and grows by powers of two
    along its density order. Exhaust each level's extent before growing the next. Check all legal prefixes,
    including the initial line. At L leaves let F and R be the
-   respective predicted visits. Minimize F × (2d + 2L) for fold and R × (4(d+1) + 2L) for readout. These
-   compare bytes gathered or reduced plus BF16 operands generated once per visit. This is a reuse heuristic.
+   respective predicted visits. Minimize F × (W + 2L) for fold and R × (Q + 2L) for readout.
+   The 2L term prices the expanded BF16 coefficients separately from the digit lines.
    Prefer the smaller tile on equal scores. Use the same rule when estimating potential reuse in step 2.
 4. **Compare partitions.** Price the local choice against disjoint fold and read
    prefixes of the full topology. Let C be the group size, at most the physical
    cluster size. Require F × R = C × V for the two tile volumes, with F from
    16 through 128 and R from 16 through 256. Each side's private box keeps
    its whole tile and a prefix of the opposite tile reduced by C. Compare
-   predicted visits per leaf times the respective score in step 3, adding
-   one aligned 16-byte line per level per visit on both sides. Charge the
+   both placements using the same scores per leaf from step 3. The fixed prices
+   already include the digit lines. Charge the
    distributed choice the remote fraction of 2(S+8) bytes per leaf per window,
    normalized by the window length. Prefer local on ties, then smaller
    groups and smaller fold tiles. Distributed groups require full boxes.

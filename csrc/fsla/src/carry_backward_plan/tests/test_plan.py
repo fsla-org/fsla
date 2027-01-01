@@ -137,6 +137,13 @@ def test_distinct_writers_and_tails(widths, logical, dv, terms, dense, consumer)
 
 
 @pytest.mark.cuda
+def test_replay_matches_forward_at_digit_transfer_threshold():
+    made = _fixture((16, 16), 65, 64, 1, 1, "read")
+    made.density[0, 0] = torch.tensor([[36, 255], [255, 54]], dtype=torch.uint8, device="cuda")
+    _check(made, 65, "read")
+
+
+@pytest.mark.cuda
 def test_plan_binding_refuses_invalid_geometry_and_slots():
     from fsla.ops._ext import extension
 
