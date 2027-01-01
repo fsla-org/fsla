@@ -63,14 +63,14 @@ def test_a_context_no_descriptor_allows_is_refused_by_name(override, text):
 
 
 @pytest.mark.parametrize("depth", range(1, 5))
-@pytest.mark.parametrize("residues", [0, 1])
-def test_prefill_at_each_depth_selects_the_requested_residues(depth, residues):
+@pytest.mark.parametrize("save_for_backward", [0, 1])
+def test_prefill_at_each_depth_selects_the_requested_save_for_backward(depth, save_for_backward):
     facts = _facts((16,) * depth, write=[0] * depth, read=[1, 2] * depth)
-    run = _plan("produce_prefill", dict(facts, tokens=1024, residues=residues))
-    assert run.returncode == 0 and f"arm: residues={residues}" in run.stdout, run.stderr
+    run = _plan("produce_prefill", dict(facts, tokens=1024, save_for_backward=save_for_backward))
+    assert run.returncode == 0 and f"arm: save_for_backward={save_for_backward}" in run.stdout, run.stderr
 
 
-def test_alternating_residual_requests_cache_distinct_descriptors(monkeypatch):
+def test_alternating_training_requests_cache_distinct_descriptors(monkeypatch):
     from fsla.routing.producer import Routing, RoutingTerm
     from fsla.routing.types import softmax
 
@@ -83,7 +83,7 @@ def test_alternating_residual_requests_cache_distinct_descriptors(monkeypatch):
     calls = []
 
     def describe(*, kernel, device, **facts):
-        calls.append((kernel, facts.get("tokens"), facts.get("residues"), facts.get("stamp")))
+        calls.append((kernel, facts.get("tokens"), facts.get("save_for_backward"), facts.get("stamp")))
         return produce.Descriptor(kernel, device, tuple(facts.items()), ())
 
     monkeypatch.setattr(produce, "descriptor", describe)
@@ -91,10 +91,10 @@ def test_alternating_residual_requests_cache_distinct_descriptors(monkeypatch):
     produce._cached_produce_prefill.cache_clear()
     produce._cached_produce_decode.cache_clear()
     try:
-        plain, saved, again, repeated = [produce.prefill_descriptor(x, routing, weights, lo=lo)
-                                         for lo in (False, True, False, True)]
+        plain, saved, again, repeated = [produce.prefill_descriptor(x, routing, weights, save_for_backward=save)
+                                         for save in (False, True, False, True)]
         assert plain is again and saved is repeated and plain is not saved
-        assert plain["residues"] == 0 and saved["residues"] == 1
+        assert plain["save_for_backward"] == 0 and saved["save_for_backward"] == 1
         token = produce.decode_descriptor(x, routing, weights)
         assert token is produce.decode_descriptor(x, routing, weights)
         assert token is not produce.decode_descriptor(x, routing, weights, stamp=1)
@@ -115,15 +115,15 @@ def test_decode_selects_only_the_stamp_level(depth, stamp):
     assert run.returncode == 0 and f"arm: stamp={stamp}" in run.stdout, run.stderr
 
 
-@pytest.mark.parametrize("extra", [{"residues": 1}, {"stamp": 2}, {"tokens": 2}, {"mode": 1}])
+@pytest.mark.parametrize("extra", [{"save_for_backward": 1}, {"stamp": 2}, {"tokens": 2}, {"mode": 1}])
 def test_decode_refuses_unsupported_facts(extra):
     run = _plan("produce_decode", {**_facts(), "stamp": 0, **extra})
     assert run.returncode == 1 and next(iter(extra)) in run.stderr, run.stderr
 
 
-@pytest.mark.parametrize("extra", [{"residues": 2}, {"stamp": 1}, {"tokens": 0}, {"mode": 0}])
+@pytest.mark.parametrize("extra", [{"save_for_backward": 2}, {"stamp": 1}, {"tokens": 0}, {"mode": 0}])
 def test_prefill_refuses_unsupported_facts(extra):
-    run = _plan("produce_prefill", {**_facts(), "tokens": 1, "residues": 0, **extra})
+    run = _plan("produce_prefill", {**_facts(), "tokens": 1, "save_for_backward": 0, **extra})
     assert run.returncode == 1 and next(iter(extra)) in run.stderr, run.stderr
 
 

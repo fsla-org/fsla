@@ -37,7 +37,7 @@ struct ProduceCall {
 };
 
 struct ProducePrefillSelection {
-  int residues;
+  int save_for_backward;
   std::int64_t l2_bytes, sm_count;
 };
 
@@ -48,7 +48,7 @@ struct ProduceDecodeSelection {
 
 ProducePrefillSelection select_produce_prefill(const std::vector<std::int64_t>& words, int device,
                                                const ProduceCall& call, std::int64_t tokens,
-                                               bool residues);
+                                               bool save_for_backward);
 ProduceDecodeSelection select_produce_decode(const std::vector<std::int64_t>& words, int device,
                                              const ProduceCall& call);
 

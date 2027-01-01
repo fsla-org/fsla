@@ -81,7 +81,7 @@ def test_support_survives_rounding_and_empty_rows_have_zero_pullback():
 @pytest.mark.parametrize("tied_gain", [True, False])
 @torch.no_grad()
 def test_saved_pullback_preserves_tied_support_and_independent_gain_columns(tied_gain):
-    """Two sparsemax rows. One loses a positive digit in both bytes and one has a negative residue."""
+    """Sparsemax keeps a live bit when its positive activation rounds to a zero byte."""
     import fsla
     from fsla.ops.produce import launch_prefill
 
@@ -94,12 +94,11 @@ def test_saved_pullback_preserves_tied_support_and_independent_gain_columns(tied
     layer.gain_bias[:, 0] = x.new_tensor([-1000., 0.75])
     if tied_gain:
         layer.gain_bias[:, 1] = -0.75
-    made = launch_prefill(x, routing, layer._weights(x), whole_tiles=True, lo=True)
+    made = launch_prefill(x, routing, layer._weights(x), whole_tiles=True, save_for_backward=True)
     assert made.maxima.shape == (1, 2, int(tied_gain), 64)
     assert made.gain[0, 0, 0, 0] == 0
     hi = made.routes.write[0].data[0, :, 0, :3]
-    lo = made.lo[1][0].view(torch.int8)[0, :, 0, :3]
-    assert hi[0, 1] == lo[0, 1] == 0 and lo[1, 1] < 0
+    assert hi[0, 1] == 0 and hi[1, 1] > 0
     assert made.masks.bits(1, 0, 64)[0, 0, :, 1].all()
     dr = torch.zeros(1, 64, 2, 16, device="cuda")
     dw = torch.zeros_like(dr)
@@ -115,7 +114,7 @@ def test_saved_pullback_preserves_tied_support_and_independent_gain_columns(tied
     torch.testing.assert_close(result[0, 0, :, :3], expected, atol=1e-12, rtol=1e-12)
     # For a two-element sparsemax support, p_max = (1 + z0 - z1) / 2.
     maximum = (1 + layer.route_bias[:, :1].double()) / 2
-    p = (hi.double() + lo.double() / 254) * maximum / 255
+    p = hi.double() * maximum / 255
     for slot, da in enumerate((dw, dr) if tied_gain else (dw,)):
         dg = (da[0, 0, :, :3] * p).sum(-1)
         torch.testing.assert_close(result[0, 0, :, 3 + slot], dg * (1 - torch.exp(-gains[:, slot])))

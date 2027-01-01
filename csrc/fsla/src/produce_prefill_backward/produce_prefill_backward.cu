@@ -254,7 +254,7 @@ std::vector<I64> bytes(I64 device, std::vector<I64> widths, std::vector<I64> cod
 void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain_bias, Tensor v_W,
          std::vector<Tensor> read, std::vector<Tensor> write, std::vector<Tensor> read_scale,
          std::vector<Tensor> write_scale, std::vector<Tensor> masks, std::vector<I64> slots,
-         std::vector<Tensor> read_lo, std::vector<Tensor> write_lo, Tensor gains, Tensor maxima,
+         Tensor gains, Tensor maxima,
          std::vector<Tensor> d_read, std::vector<Tensor> d_write, Tensor d_values,
          std::optional<Tensor> dx, std::optional<Tensor> d_route_W,
          std::optional<Tensor> d_route_bias, std::optional<Tensor> d_gain_bias,
@@ -301,30 +301,28 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   if (route_bias) storage.add(*route_bias, false);
 
   bw::Plane planes[Layout::kMaxLevels][2]{};
-  const auto bind = [&](const auto& hi, const auto& lo, const auto& scales, const auto& gradient,
+  const auto bind = [&](const auto& digits, const auto& scales, const auto& gradient,
                         int side) {
-    STD_TORCH_CHECK(hi.size() == levels && lo.size() == levels && scales.size() == levels
+    STD_TORCH_CHECK(digits.size() == levels && scales.size() == levels
                         && gradient.size() == levels,
                     "producer backward requires all saved planes and gradients for each level");
     const I64 held = side ? heads * terms : heads;
     for (I64 level = 0; level < levels; ++level) {
       const I64 width = produce::aligned(widths[level]);
       const I64 shape[] = {batch, held, tokens, width};
-      operand(hi[level], device, Dtype::Byte, shape, "saved digits", kRoutingAlignment);
-      operand(lo[level], device, Dtype::Byte, shape, "saved residual", kRoutingAlignment);
+      operand(digits[level], device, Dtype::Byte, shape, "saved digits", kRoutingAlignment);
       operand(scales[level], device, Dtype::Float, {batch, held, tokens}, "saved scale",
               alignof(float));
       operand(gradient[level], device, Dtype::Float, shape, "route cotangent");
-      for (const auto* tensor : {&hi[level], &lo[level], &scales[level], &gradient[level]})
+      for (const auto* tensor : {&digits[level], &scales[level], &gradient[level]})
         storage.add(*tensor, false);
-      planes[level][side] = {hi[level].template const_data_ptr<std::uint8_t>(),
-                             reinterpret_cast<const std::int8_t*>(lo[level].const_data_ptr()),
+      planes[level][side] = {digits[level].template const_data_ptr<std::uint8_t>(),
                              scales[level].template const_data_ptr<float>(),
                              gradient[level].template const_data_ptr<float>()};
     }
   };
-  bind(read, read_lo, read_scale, d_read, 1);
-  bind(write, write_lo, write_scale, d_write, 0);
+  bind(read, read_scale, d_read, 1);
+  bind(write, write_scale, d_write, 0);
   const std::uint32_t* support[Layout::kMaxRows]{};
   STD_TORCH_CHECK(masks.size() == slots.size(), "producer backward mask slots disagree with masks");
   for (std::size_t i = 0; i < masks.size(); ++i) {

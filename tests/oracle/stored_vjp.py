@@ -3,8 +3,8 @@
 """FP64 activation pullbacks at supplied values, including the fused producer's saved rows.
 
 At unrounded values the closed forms are checked against independent autograd. At saved
-values the producer uses U8 high bytes, signed low bytes and ungained maxima. Sparse
-support comes from the solver even where both stored bytes round to zero.
+values the producer uses U8 digits and ungained maxima. Sparse support comes from the
+solver even where a stored digit rounds to zero.
 """
 from __future__ import annotations
 
@@ -70,33 +70,38 @@ def saved_vjp(made: Produced, routing: Routing, dx_read, dx_write, *, with_error
     The two inputs are cotangents on weighted floating levels [B,T,H·G or H,width].
     T includes any padded tail. Logical digit widths exclude each plane's padding.
     """
-    if made.lo is None or made.gain is None or made.maxima is None:
-        raise ValueError("saved_vjp requires producer residuals, gains and ungained maxima")
+    if made.gain is None or made.maxima is None:
+        raise ValueError("saved_vjp requires producer gains and ungained maxima")
     routes, layout = made.routes, routing.layout()
     B, T, H, G = routes.batch, routes.tokens, routes.write_heads, layout.read_terms
     out = torch.zeros((B, T, H, routing.columns()), dtype=torch.float64, device=routes.device)
     error = torch.zeros_like(out) if with_error else None
-    read_lo, write_lo = made.lo
     for i, sides, span, activation in _solves(layout):
         owner, width = sides[0], layout.widths[i]
         # The owner supplies one set of bytes. A tied ungained use can supply its scale.
         if owner == 0:
-            hi, lo = routes.write[i].data, write_lo[i]
+            digits = routes.write[i].data
         else:
-            hi, lo = routes.read[i].data[:, owner - 1::G], read_lo[i][:, owner - 1::G]
+            digits = routes.read[i].data[:, owner - 1::G]
         if i == 0 and owner in layout.maximum_sides:
             maximum = made.maxima[:, :, layout.maximum_sides.index(owner)]
         else:
             plain = owner if i else next(side for side in sides if layout.gain_offsets[side] is None)
             maximum = routes.write[i].scale if plain == 0 else routes.read[i].scale[:, plain - 1::G]
-        units = hi[:, :, :T, :width].double() + lo[:, :, :T, :width].view(torch.int8).double() / 254
-        p = (units * maximum.double().unsqueeze(-1) / 255).transpose(1, 2)
+        units = digits[:, :, :T, :width].transpose(1, 2).double() / 255
+        p = units * maximum.transpose(1, 2).double().unsqueeze(-1)
         support = None
         if isinstance(activation, EntmaxActivation):
             row = G if owner == 0 else owner - 1
             support = made.masks.bits(row, i, T)[..., :width]
         sparsemax = isinstance(activation, EntmaxActivation) and activation.alpha == 2
-        active = support if sparsemax else (p != 0 if support is None else (p != 0) & support)
+        if support is None:
+            mass = units.sum(-1, keepdim=True)
+            probabilities = units / torch.where(mass > 0, mass, 1.0)
+            active = units != 0
+        else:
+            probabilities = p
+            active = support if sparsemax else (units != 0) & support
         dp = torch.zeros_like(p)
         uses = torch.zeros_like(p) if with_error else None
         incoming = torch.zeros_like(p) if input_error is not None else None
@@ -121,31 +126,26 @@ def saved_vjp(made: Produced, routing: Routing, dx_read, dx_write, *, with_error
                 products = da * p
                 out[..., column] = products.sum(-1) * derivative
                 if with_error:
-                    # Five roundoffs for coefficient expansion, one product, the dot tree,
+                    # Three roundoffs for U8 expansion, one product, the dot tree,
                     # up to three unit roundoffs for expm1f, and the final multiply.
                     carry = (delta * p).sum(-1) if input_error is not None else 0
-                    error[..., column] = (carry + fp32_gamma(10 + tree) * (products.abs().sum(-1) + carry)) * derivative
-        out[..., span] = activation_vjp(p, dp, activation, support=support)
+                    error[..., column] = (carry + fp32_gamma(8 + tree) * (products.abs().sum(-1) + carry)) * derivative
+        out[..., span] = activation_vjp(probabilities, dp, activation, support=support)
         if with_error:
-            # For expansion, bound the two coefficient constants, FMA and two scales.
-            # The sqrt's relative bound is 2^-23 and the square root halves
-            # the propagated relative expansion error. Charge five for either path.
-            coefficient = 0 if sparsemax else 5
-            weight = (active.double() if sparsemax else
-                      torch.where(active, p.sqrt(), 0.0) if support is not None else p)
+            # Charge the unit conversion and weighted-mean division for softmax,
+            # or the U8 expansion and approximate square root for entmax 1.5.
+            # Sparsemax's unit weights come directly from the support bits.
+            coefficient = 0 if sparsemax else 2 if support is None else 4
+            weight = (support.double() if sparsemax else
+                      torch.where(support, p.sqrt(), 0.0) if support is not None else units)
             total = weight.sum(-1, keepdim=True)
-            dot = (weight * uses).sum(-1, keepdim=True)
-            steps = len(sides) + coefficient + 1 + tree
-            if support is not None:
-                # Propagate through the independently rounded denominator,
-                # reciprocal and multiply used in the weighted mean.
-                dot = dot / torch.where(total > 0, total, 1.0)
-                steps += coefficient + tree + 2
+            denominator = torch.where(total > 0, total, 1.0)
+            dot = (weight * uses).sum(-1, keepdim=True) / denominator
+            steps = len(sides) + 2 * coefficient + 2 * tree + 3
             upstream = 0
             if incoming is not None:
-                mean = (weight * incoming).sum(-1, keepdim=True)
-                if support is not None:
-                    mean = mean / torch.where(total > 0, total, 1.0)
-                upstream = incoming + mean
-            error[..., span] = weight * (upstream + fp32_gamma(steps + coefficient + 3) * (uses + dot + upstream))
+                upstream = incoming + (weight * incoming).sum(-1, keepdim=True) / denominator
+            outside = probabilities if support is None else weight
+            normalization = coefficient + tree + 2 if support is None else coefficient
+            error[..., span] = outside * (upstream + fp32_gamma(steps + normalization + 3) * (uses + dot + upstream))
     return (out, error) if with_error else out

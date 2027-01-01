@@ -29,16 +29,15 @@ CELL = "layer-w.entmax2.softmax-r.tied.entmax2-r.softmax.softmax-r.entmax2.tied-
 
 
 def _uniform_saves(x, routing, weights, *, lo, whole_tiles):
-    """Zero route weights and biases give uniform activations, exact unit digits and zero residual."""
+    """Zero route weights and biases give uniform activations, exact unit digits."""
     assert lo and whole_tiles
     routes, values, masks, density = produce_prefill(x, routing, weights, whole_tiles=True)
-    residues = tuple(tuple(torch.zeros_like(b.data) for b in side) for side in (routes.read, routes.write))
     b, t, h, _ = values.shape
     gains = torch.zeros(b, h, routing.gain_columns, t)
     gains[..., :x.shape[1]] = torch.nn.functional.softplus(weights.gain_bias).unsqueeze(-1)
     maxima = torch.zeros(b, h, len(routing.layout().maximum_sides), t)
     maxima[..., :x.shape[1]] = 1.0 / routes.topology.widths[0]
-    return Produced(routes, values, masks, density, residues, gains, maxima)
+    return Produced(routes, values, masks, density, gains, maxima)
 
 
 @pytest.fixture
@@ -129,7 +128,7 @@ def test_planner_coverage_and_consumer(fixture, monkeypatch, pair, consumer):
 
     # All logical digits are active on this draw. Split each projection at its padding boundary.
     r = call.made.routes
-    # Hide the first writer's first active digit in both stored bytes. Projection still follows the masks.
+    # Set the first writer's first active digit to a zero byte. Projection still follows the masks.
     r.write[0].data[0, 0, 0, 0] = 0
     r.read[0].data[0, 0, 0, 0] = 0
     words = torch.tensor([-1, 255], dtype=torch.int32)

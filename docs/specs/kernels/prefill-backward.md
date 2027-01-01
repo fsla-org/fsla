@@ -169,7 +169,7 @@ derivatives before its projection reductions.
 
 ### Ordering and arithmetic
 
-1. Visit the selected forward ranges in order, retaining the high bytes, residuals, scales, gains,
+1. Visit the selected forward ranges in order, retaining the U8 digits, scales, gains,
    ungained maxima, masks, density, raw values and joint sums. Reuse each writer's private continuation
    across ranges. Discard it at the end of the forward. Share tied mask tensors. Omit all training
    saves in inference.
@@ -204,7 +204,7 @@ derivatives before its projection reductions.
 
 ### Support and precision
 
-Evaluate attention derivatives using dequantized high bytes and the actual forward replay snapshot.
+Evaluate attention derivatives using dequantized U8 digits and the actual forward replay snapshot.
 Take the identity derivative through storage rounding, including BF16 output and internal page
 round trips. Planning metadata, quantizer scales and mask bits receive no gradients. This is a
 training approximation. Compare errors against the same stored operands and report deviations
@@ -216,12 +216,13 @@ including coefficient expansion, state accumulation, snapshot publication, tenso
 reductions and output conversion. The reference retains FP64 arithmetic throughout. Quantization
 at an upstream storage boundary is evaluated separately at that boundary.
 
-Reconstruct an ungained row from the [residual contract](../precision/lo-plane.md). A use s of
-a solve p has factor gₛ p at level zero and p at other levels. Compute each enabled gain derivative
+Decode the ungained row p from the [stored U8 operands](../precision/producer-backward.md).
+A use s has factor gₛ p at level zero and p at other levels. Compute each enabled gain derivative
 as dot(daₛ,p) times −expm1(−gₛ) for its softplus logit. Sum gₛ daₛ before differentiating the
-shared solve, with gₛ = 1 wherever no gain applies. Use the ordinary softmax derivative. For
-entmax 1.5 the Jacobian weight is sqrt(p) on support. For sparsemax use one on support even when
-both stored bytes are zero. Off support use zero. Multiply each weight by the incoming gradient
+shared solve, with gₛ = 1 wherever no gain applies. For softmax the Jacobian weight is the stored
+digit divided by the sum of the stored digits. For entmax 1.5 use sqrt(p) on the solver's
+support. For sparsemax use one on the solver's support, including where the stored digit is
+zero. Off support use zero. Multiply each weight by the incoming gradient
 minus its weighted mean. A row with no weight returns zero. Test exact ties and distinguish
 numerical classification near a threshold from the stored derivative.
 

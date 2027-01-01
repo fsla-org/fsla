@@ -262,21 +262,21 @@ struct ArmFamily<family::ProducePrefill> {
   using Facts = produce_prefill::Facts;
   using Arm = ProducePrefillArm;
   using Reach = ProducePrefillReach;
-  static constexpr std::array<const char*, 1> fields = {"residues"};
+  static constexpr std::array<const char*, 1> fields = {"save_for_backward"};
   static constexpr const char* matcher = "csrc/fsla/src/common/plan/produce_prefill_arms.h";
 
-  static constexpr std::array<int, 1> key(const Arm& a) { return {a.residues}; }
+  static constexpr std::array<int, 1> key(const Arm& a) { return {a.save_for_backward}; }
 
   static constexpr Reach reach(const Facts& d) { return produce_prefill_reach(d); }
 
   static constexpr Arm arm(const Facts& d) { return produce_prefill_arm(d); }
 
   static std::string read(const Facts& d) {
-    return "residues=" + spell_interval(produce_prefill::Reader::residues(d));
+    return "save_for_backward=" + spell_interval(produce_prefill::Reader::save_for_backward(d));
   }
 
   static bool launch_reflects(const Facts& d) {
-    return arm(d).residues == produce_prefill::Reader::residues(d).lo;
+    return arm(d).save_for_backward == produce_prefill::Reader::save_for_backward(d).lo;
   }
 };
 

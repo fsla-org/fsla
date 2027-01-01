@@ -1,6 +1,6 @@
 {
   "name": "call",
-  "doc": "Decode produces the bundle and values for one token per sequence. It omits masks, density and residuals.",
+  "doc": "Decode produces the bundle and values for one token per sequence. It omits masks and density.",
   "facts": {
     "read_terms": {
       "value": {

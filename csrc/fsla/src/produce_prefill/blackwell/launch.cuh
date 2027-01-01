@@ -37,7 +37,6 @@ struct Planes {
   std::uint8_t* digits[2];
   float* scale[2];
   std::uint32_t* mask[2];
-  std::int8_t* lo[2];
 };
 
 struct Arguments {
@@ -71,7 +70,7 @@ struct Arguments {
   }
 };
 
-template <int Residues>
+template <int SaveForBackward>
 cudaError_t launch_arm(const Arguments& args, unsigned blocks, cudaStream_t stream);
 
 }  // namespace fsla::produce_prefill::blackwell

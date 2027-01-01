@@ -290,13 +290,13 @@ static void check_producer(const Descriptor& d, const ProduceCall& call) {
 
 ProducePrefillSelection select_produce_prefill(const std::vector<std::int64_t>& words, int device,
                                                const ProduceCall& call, std::int64_t tokens,
-                                               bool residues) {
+                                               bool save_for_backward) {
   using R = produce_prefill::Reader;
   const auto d = checked_descriptor<produce_prefill::Kernel>(words, device);
   check_producer<R>(d, call);
   same_fact(R::tokens(d), tokens, "tokens");
-  same_fact(R::residues(d), residues, "residues");
-  return {produce_prefill_arm(d).residues, R::l2_bytes(d).lo, R::sm_count(d).lo};
+  same_fact(R::save_for_backward(d), save_for_backward, "save_for_backward");
+  return {produce_prefill_arm(d).save_for_backward, R::l2_bytes(d).lo, R::sm_count(d).lo};
 }
 
 ProduceDecodeSelection select_produce_decode(const std::vector<std::int64_t>& words, int device,

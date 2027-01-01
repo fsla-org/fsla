@@ -1,7 +1,7 @@
 {"python": "3.11"}
 {"pinned_at": "721fde4c4f23", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/readout"}
 {"pinned_at": "0104e66f23a5", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/readout/tests/oracle_pair.py"}
-{"pinned_at": "23dbe8d31db8", "reviewed": true, "sha256": "54281f8e7befd672", "target": "docs/specs/interface/bundle.md#contiguous-rows"}
+{"pinned_at": "6ca95fd7fac8", "reviewed": true, "sha256": "11ae6f751178daaf", "target": "docs/specs/interface/bundle.md#contiguous-rows"}
 {"pinned_at": "3e1313206847", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "b8e97ef87887599a", "target": "docs/specs/interface/op.md#bf16-output"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "093f09bf1ec68c04", "target": "docs/specs/interface/two-contracts.md#true-d-v"}

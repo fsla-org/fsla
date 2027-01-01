@@ -18,8 +18,7 @@ inline constexpr unsigned kGridYZ = 65535;
 //: One write with every tied use, or one independent read. The maximum pointer
 //: starts at the first supplying plane, including the ungained tied-read case.
 struct Solve {
-  const std::uint8_t* hi;
-  const std::int8_t* lo;
+  const std::uint8_t* digits;
   const std::uint32_t* support;
   const float* maximum;
   const float* d_read;

@@ -10,8 +10,7 @@
 namespace fsla::produce_prefill_backward::blackwell {
 
 struct Plane {
-  const std::uint8_t* hi;
-  const std::int8_t* lo;
+  const std::uint8_t* digits;
   const float* scale;
   const float* gradient;
 };
@@ -41,8 +40,7 @@ struct Program {
     const unsigned index = std::bit_width(lines - 1);
     auto& job = groups[index].solves[counts[index]++];
     const auto& source = row.side ? read : write;
-    job.hi = source.hi;
-    job.lo = source.lo;
+    job.digits = source.digits;
     job.support = support;
     job.d_read = read.gradient;
     //: The owner supplies p. The first requested cotangent can instead

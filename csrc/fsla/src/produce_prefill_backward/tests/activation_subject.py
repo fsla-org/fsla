@@ -45,7 +45,7 @@ def bind(run, routing, made, gradients, logical, edges, capacity, *, verify=True
     for i in range(len(widths)):
         for read in (0, 1):
             block = (made.routes.read if read else made.routes.write)[i]
-            planes.extend((store(block.data), store(made.lo[1 - read][i]), store(block.scale),
+            planes.extend((store(block.data), store(block.scale),
                            cotangents[2 * i + read].data_ptr()))
     masks = [store(mask) for row in (*made.masks.read, made.masks.write) for mask in row]
     args = ((ctypes.c_int * len(shape))(*shape), (ctypes.c_int * len(widths))(*widths),

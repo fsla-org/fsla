@@ -12,7 +12,7 @@
 
 namespace fsla::produce_prefill::blackwell {
 
-template <class Bt, int Residues>
+template <class Bt, int SaveForBackward>
 struct Solver {
   //: @region gains
   //: A token's gains from the head's first tile: the softplus of each gain column's sum with its bias.
@@ -33,7 +33,7 @@ struct Solver {
       const float sum = kSlot < kChunk ? low.values[kSlot % kChunk] : high.values[kSlot % kChunk];
       const float value = softplus(sum + offset[kSlot]);
       held.gain[kSlot] = value;
-      if constexpr (Residues != 0) {
+      if constexpr (SaveForBackward != 0) {
         const unsigned index = (at.plane * count + kSlot) * args.tokens + at.token;
         ops::store_global_u32_if(ops::gather_wide(args.gains, index, sizeof(float)),
                                  __float_as_uint(at.token < args.input_tokens ? value : 0.0f),
@@ -58,7 +58,7 @@ struct Solver {
     for (int r = first_in_place; r < end; ++r) {
       const auto& row = args.layout.row[r];
       if (row.slot == Layout::kInPlace)
-        Row<Residues>::run(args, Job::of(args, r), at, held, InTensor{quarter + row.column});
+        Row<SaveForBackward>::run(args, Job::of(args, r), at, held, InTensor{quarter + row.column});
     }
     if (tile.has_values) store_values(args, place, at, InTensor{quarter + tile.values});
     //: Every chunk is loaded, a tile's held rows or not: none outlives a tile.
@@ -91,7 +91,7 @@ struct Solver {
       //: A row's passes each walk its chunks: its chunk count and its first chunk stay in registers across them.
       Job job = Job::of(args, next);
       job.chunks = ops::opaque(job.chunks);
-      Row<Residues>::run(args, job, at, held,
+      Row<SaveForBackward>::run(args, job, at, held,
                          InRegisters{held, ops::opaque(static_cast<int>(row.slot))});
     }
   }

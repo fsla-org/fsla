@@ -22,7 +22,7 @@ The byte offset for a digit is `((batch * P + plane) * T_storage + token) * W + 
 The plane order is the same for digits and scales. Positions past the logical digit width are zero.
 
 Prefill rounds T_storage up to a multiple of 64 tokens, including a single-token call. Every extra
-row is zero. The tensor base of every CUDA digit and saved residue plane must be 128-byte aligned.
+row is zero. The tensor base of every CUDA digit plane must be 128-byte aligned.
 Check the effective address after the storage offset before launching. This is a base requirement.
 Adjacent token rows are W bytes apart even when W is smaller than 128.
 

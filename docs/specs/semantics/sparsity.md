@@ -13,10 +13,10 @@ tie is inactive. This comparison precedes normalization, squaring, gains and sto
 Softmax has implicit dense support. Token and digit padding are inactive. The native solve
 uses its computed threshold. Near a boundary, compare its classification separately to FP64.
 
-An inactive sparse activation has a zero Jacobian row. A positive activation can round to
-zero in both saved planes and still have a nonzero derivative. The [residual](../precision/lo-plane.md)
-refines its magnitude. The support bit determines membership. Sparsemax counts every active
-digit when subtracting the mean gradient, even when its reconstructed magnitude is zero.
+An inactive sparse activation has a zero Jacobian row. The solver's support bit determines
+membership. Sparsemax counts every active digit when subtracting the mean gradient, including
+when its U8 digit is zero. Entmax 1.5 uses the same membership and its numerical Jacobian
+weight can be zero. See the [producer pullback](../precision/producer-backward.md).
 
 Storage rounding transports the incoming gradient unchanged to the weighted floating
 level. The activation derivative still applies. The derivative of a product with respect

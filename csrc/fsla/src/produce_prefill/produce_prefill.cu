@@ -50,7 +50,7 @@ void encode_weights(CUtensorMap* maps, const Tensor& weights, I64 heads, I64 col
 
 void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain_bias, Tensor v_W,
          std::vector<Tensor> digits, std::vector<Tensor> scales, std::vector<Tensor> masks,
-         Tensor values, Tensor density, Tensor counts, std::vector<Tensor> lo,
+         Tensor values, Tensor density, Tensor counts,
          std::optional<Tensor> gains, std::optional<Tensor> maxima, std::vector<I64> widths,
          std::vector<I64> codes, std::vector<I64> gain_slots, std::vector<I64> descriptor) {
   const auto device = check_arch_table(x, "the producer's hidden states");
@@ -62,9 +62,11 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   const I64 batch = x.size(0), input_tokens = x.size(1), hidden = call.hidden,
             heads = call.write_heads;
   const I64 levels = static_cast<I64>(widths.size()), terms = call.read_terms, channels = call.d_v;
-  const bool with_lo = !lo.empty();
+  const bool save_for_backward = gains.has_value();
+  STD_TORCH_CHECK(maxima.has_value() == save_for_backward,
+                  "the producer requires saved gains and maxima together");
   const auto planned =
-      plan::select_produce_prefill(descriptor, device, call, input_tokens, with_lo);
+      plan::select_produce_prefill(descriptor, device, call, input_tokens, save_for_backward);
   blackwell::Arguments args{};
   const I64 sides = terms + 1;
   std::copy_n(gain_slot, sides, args.gain_slot);
@@ -79,10 +81,6 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
           target[row].masked ? static_cast<std::uint8_t>(row) : blackwell::kNoCount;
     }
   }
-  STD_TORCH_CHECK(
-      static_cast<I64>(lo.size()) == (with_lo ? 2 * levels : 0) && gains.has_value() == with_lo
-          && maxima.has_value() == with_lo,
-      "the producer's lo planes, gains and maxima must match the descriptor's residues");
   //: The descriptor and hidden map describe the input. Output planes share the requested stride.
   const I64 tokens = values.dim() == 4 ? values.size(1) : 0;
   STD_TORCH_CHECK(
@@ -126,12 +124,6 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
         }
         planes.mask[read] = reinterpret_cast<std::uint32_t*>(mask.mutable_data_ptr<std::int32_t>());
       }
-      if (with_lo) {
-        operand(lo[2 * level + read], device, Dtype::Byte, rows_shape, "the producer's lo plane",
-                kRoutingAlignment);
-        planes.lo[read] =
-            reinterpret_cast<std::int8_t*>(lo[2 * level + read].mutable_data_ptr<std::uint8_t>());
-      }
     }
   }
   for (int row = 0; row < rows; ++row) {
@@ -140,12 +132,14 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
         !destination.masked || args.level[destination.level].mask[destination.side != 0] != nullptr,
         "a level that can make zeros takes its mask");
   }
-  if (with_lo) {
+  if (save_for_backward) {
     args.maximum_count = checked.maximum_slots(args.maximum_slot);
     operand(*gains, device, Dtype::Float, {batch, heads, gain_count, tokens},
             "the producer's gains");
     operand(*maxima, device, Dtype::Float, {batch, heads, args.maximum_count, tokens},
             "the producer's maxima", alignof(float));
+    args.gains = gains->mutable_data_ptr<float>();
+    args.maxima = maxima->mutable_data_ptr<float>();
   }
 
   OperandRanges storage;
@@ -159,7 +153,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   storage.add(counts, true);
   if (gains) storage.add(*gains, true);
   if (maxima) storage.add(*maxima, true);
-  for (const auto* planes : {&digits, &scales, &masks, &lo})
+  for (const auto* planes : {&digits, &scales, &masks})
     for (const auto& plane : *planes) storage.add(plane, true);
 
   const auto stream = current_stream(device);
@@ -172,8 +166,6 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   args.route_bias = route_bias ? route_bias->const_data_ptr<float>() : nullptr;
   args.gain_bias = gain_bias.const_data_ptr<float>();
   args.values = static_cast<__nv_bfloat16*>(values.mutable_data_ptr());
-  args.gains = with_lo ? gains->mutable_data_ptr<float>() : nullptr;
-  args.maxima = with_lo ? maxima->mutable_data_ptr<float>() : nullptr;
   args.counts = reinterpret_cast<std::uint64_t*>(counts.mutable_data_ptr<I64>());
   args.density = density.mutable_data_ptr<std::uint8_t>();
   args.batch = static_cast<int>(batch);
@@ -226,7 +218,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   });
   //: Each writer's counters and join start at zero on the launch stream.
   FSLA_CUDA_CHECK(cudaMemsetAsync(args.counts, 0, counts.numel() * sizeof(std::uint64_t), stream));
-  arm_switch<ProducePrefillArmSet>({planned.residues}, [&](auto key) {
+  arm_switch<ProducePrefillArmSet>({planned.save_for_backward}, [&](auto key) {
     using Row = decltype(key);
     FSLA_CUDA_CHECK(
         (blackwell::launch_arm<Row::values[0]>(args, static_cast<unsigned>(args.ctas), stream)));

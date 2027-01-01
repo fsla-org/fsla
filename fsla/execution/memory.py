@@ -193,7 +193,7 @@ def _training_base(c, p, sizes):
     total = c.batch * c.write_heads
     rows = writers * _physical(p.tokens)
     full_rows = total * _physical(c.length)
-    width, levels, terms = sum(c.widths), len(c.widths), c.read_terms
+    levels, terms = len(c.widths), c.read_terms
     workspace, inputs = _step_storage(c, p, sizes)
     factors = 4 * rows * (1 + terms * (levels > 1))
     operands = inputs - factors - c.aliased_mask_digits * rows // 8
@@ -205,7 +205,7 @@ def _training_base(c, p, sizes):
     result = c.batch * c.length * c.hidden_width * 2 if c.output == "full" else 0
     state = c.state_bytes_per_head if p.steps > 1 else 0
     if training.edges:
-        extra = (terms + 1) * width + 4 * (c.gain_columns + len(training.layout.maximum_sides))
+        extra = 4 * (c.gain_columns + len(training.layout.maximum_sides))
         retained = full_rows * ((operands + joint) // rows + extra) + total * p.steps * density
         live = retained
     else:

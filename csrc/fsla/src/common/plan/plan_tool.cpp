@@ -91,7 +91,7 @@ void print_produce_prefill(const Named& device_facts, const Named& call_facts,
   if (!call.ok()) refuse(call.refusal);
   std::printf("descriptor: %s\n", fsla::plan::spell<ProducePrefill>(call.descriptor).c_str());
   const auto arm = fsla::plan::produce_prefill_arm(call.descriptor);
-  std::printf("arm: residues=%d\n", arm.residues);
+  std::printf("arm: save_for_backward=%d\n", arm.save_for_backward);
 }
 
 //: A COMMA LIST of numbers

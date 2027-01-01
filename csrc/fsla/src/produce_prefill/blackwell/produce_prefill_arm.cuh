@@ -58,7 +58,7 @@ __device__ __forceinline__ void write_density(const Arguments& args, unsigned wr
 }
 
 //: The CTA of every call but a decode call.
-template <class Bt, int Residues>
+template <class Bt, int SaveForBackward>
 __device__ __forceinline__ void prefill_cta(const Arguments& args, int thread, unsigned block) {
   using S = Storage<Bt>;
   using Tiles = typename S::Tiles;
@@ -93,7 +93,7 @@ __device__ __forceinline__ void prefill_cta(const Arguments& args, int thread, u
     if (supplies) Supply<Bt>::run(args, edges, operands, run, lane);
   } else {
     ops::registers_up<kSolverRegisters>();
-    Solver<Bt, Residues>::run(args, edges, run, tensor, warp, lane);
+    Solver<Bt, SaveForBackward>::run(args, edges, run, tensor, warp, lane);
   }
 
   //: @region exit
@@ -110,18 +110,18 @@ __device__ __forceinline__ void prefill_cta(const Arguments& args, int thread, u
   }
 }
 
-template <int kCc, int Residues>
+template <int kCc, int SaveForBackward>
 __global__ __launch_bounds__(kThreads, 1) void produce_prefill_kernel(
     const __grid_constant__ Arguments args) {
   using Bt = arch::BuildTag<arch::Build{kCc}>;
   const int thread = static_cast<int>(threadIdx.x);
-  prefill_cta<Bt, Residues>(args, thread, blockIdx.x);
+  prefill_cta<Bt, SaveForBackward>(args, thread, blockIdx.x);
 }
 
-template <int Residues>
+template <int SaveForBackward>
 cudaError_t launch_arm(const Arguments& args, unsigned blocks, cudaStream_t stream) {
   using Bt = arch::BuildTag<arch::Build{arch::kArch}>;
-  constexpr auto kernel = produce_prefill_kernel<arch::kArch, Residues>;
+  constexpr auto kernel = produce_prefill_kernel<arch::kArch, SaveForBackward>;
   constexpr auto bytes = Storage<Bt>::Tiles::kBytes;
   const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                            static_cast<int>(bytes));
@@ -136,5 +136,5 @@ cudaError_t launch_arm(const Arguments& args, unsigned blocks, cudaStream_t stre
 
 }  // namespace fsla::produce_prefill::blackwell
 
-#define FSLA_PRODUCE_PREFILL_ARM_DEFINE(Index, Residues) \
-  template cudaError_t fsla::produce_prefill::blackwell::launch_arm<Residues>(const fsla::produce_prefill::blackwell::Arguments&, unsigned, cudaStream_t);
+#define FSLA_PRODUCE_PREFILL_ARM_DEFINE(Index, SaveForBackward) \
+  template cudaError_t fsla::produce_prefill::blackwell::launch_arm<SaveForBackward>(const fsla::produce_prefill::blackwell::Arguments&, unsigned, cudaStream_t);

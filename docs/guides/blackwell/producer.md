@@ -238,10 +238,10 @@ The [spec](../../specs/kernels/producer/blackwell.md#registers) fixes each warpg
 ## Components
 
 The final sweep visits increasing 16-digit chunks in both register and tensor-memory rows.
-`Row::store` keeps the preceding four packed words per lane and four more when saving residues.
+`Row::store` keeps the preceding four packed words per lane.
 Width 16 writes immediately. At larger widths an odd chunk writes the pair at the even chunk's
 offset. `store_zeros` continues the same sequence, so a partial even chunk is emitted with its
-zero neighbor. Only the digit and residue stores are paired. Each chunk keeps its ballots and live count.
+zero neighbor. Only the digit stores are paired. Each chunk keeps its ballots and live count.
 The last store happens before the accumulator release for an in-place row.
 
 The final sparse sweep compares the centered logits with the final threshold. Each group
@@ -479,14 +479,15 @@ digits at a time. The widest rows use two such vectors, 128 digits apart.
 With 16 digits each subgroup owns two tokens 32 apart. With 256 digits a
 subgroup occupies a warp and owns 16 tokens four apart. A lane loads each of
 its token support words once per 32 tokens. The vector loads require 16-byte
-alignment of gradient and mask rows. The four-byte digit and residual loads
-use the existing aligned producer planes.
+alignment of gradient and mask rows. The four-byte digit loads use the existing aligned producer planes.
 
-Reconstruct the ungained probability once, consuming the residual as signed.
-Mask the incoming cotangent before scaling. A supported sparsemax digit whose
-stored probability is zero still participates. Softmax and entmax 1.5 give
-that digit zero Jacobian weight. Reduce each gain dot as its use passes, then
-apply one Jacobian to the weighted sum of incoming uses. The local tree folds
+Decode each digit to a unit-max fraction and use the ungained maximum for each
+gain dot and entmax 1.5 Jacobian weight. Use solver bits for masked activation
+membership, including sparsemax digits stored as zero. A zero digit gives
+softmax and entmax 1.5 zero numerical weight. Reduce each gain dot as its use
+passes. Reduce the Jacobian weight sum and weighted cotangent together, then
+apply the Jacobian to the combined incoming uses. Softmax also uses the
+inverse weight sum on the outside of its Jacobian. The local tree folds
 the far half of a lane's vector into its near half before XOR exchanges within
 the subgroup. Every lane participates through the last shuffle. Accumulate
 bias in FP32 before publishing BF16. A width-5 solve reads an aligned vector

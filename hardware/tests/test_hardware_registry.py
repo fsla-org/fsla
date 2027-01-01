@@ -51,7 +51,7 @@ PREFILL_CALL = (
     "stored_level_4",
     "stamp",
 )
-#: The producer declares logical widths and whether the forward saves residuals.
+#: The producer declares logical widths and whether the forward saves gains and maxima.
 PRODUCE_CALL = (
     "levels",
     "width_1",
@@ -121,7 +121,7 @@ def test_the_registry_holds_a_registry_each_kernel_and_the_prefill_fact_is_nowhe
     ]
     assert tuple(registry.kernel_schema("decode")) == DECODE_CALL
     assert tuple(registry.kernel_schema("prefill")) == PREFILL_CALL
-    assert tuple(registry.kernel_schema("produce_prefill")) == (*PRODUCE_CALL, "residues")
+    assert tuple(registry.kernel_schema("produce_prefill")) == (*PRODUCE_CALL, "save_for_backward")
     shared = tuple(name for name in PRODUCE_CALL if name != "tokens")
     assert tuple(registry.kernel_schema("produce_decode")) == (*shared, "stamp")
     assert "prefill" not in registry.schema() and not any("prefill" in registry.kernel_schema(k) for k in registry.kernels())
@@ -129,7 +129,7 @@ def test_the_registry_holds_a_registry_each_kernel_and_the_prefill_fact_is_nowhe
 
 def test_each_producer_declares_only_its_own_variants():
     for internal in (False, True):
-        assert {c.facts["residues"] for c in registry.contexts("produce_prefill", internal=internal)} == {(0, 1)}
+        assert {c.facts["save_for_backward"] for c in registry.contexts("produce_prefill", internal=internal)} == {(0, 1)}
         stamps = {c.facts["stamp"] for c in registry.contexts("produce_decode", internal=internal)}
         assert stamps == ({(0, 0), (1, 1)} if internal else {(0, 0)})
 

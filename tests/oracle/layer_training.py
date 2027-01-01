@@ -110,7 +110,7 @@ def _replay(layer, x, strategy, shape):
                                         d_v=layer.op_d_v, device=x.device, order=order)
         state = states.get(block)
         entry = state.materialize().double() if state is not None else None
-        made = launch_prefill(x[b, t], layer.routing, part, whole_tiles=True, lo=True)
+        made = launch_prefill(x[b, t], layer.routing, part, whole_tiles=True, save_for_backward=True)
         num, den = training_forward(made, state, order, vectors[b, t, h])
         saved[block].append((t, made, num, den, entry))
         if bounds[1] == length:

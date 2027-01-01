@@ -2,10 +2,10 @@
 {"pinned_at": "23dbe8d31db8", "reviewed": true, "sha256": "c007e94059180212", "target": "docs/specs/interface/bundle.md#decode-tile"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
 {"pinned_at": "78449e720d41", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/producer/blackwell.md"}
-{"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/precision/lo-plane.md"}
+{"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/precision/producer-backward.md"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "1a294cb986e44110", "target": "docs/specs/state/format.md#two-topologies"}
 {"pinned_at": "138d8fe9fea1", "reviewed": true, "sha256": "4d69f9bfc2bb0886", "target": "fsla/ops/produce.py::launch_decode"}
-{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "0208ef4a2ab05395", "target": "fsla/ops/produce.py::launch_prefill"}
+{"pinned_at": "6ca95fd7fac8", "reviewed": true, "sha256": "4a074f95c9f9ff6a", "target": "fsla/ops/produce.py::launch_prefill"}
 {"pinned_at": "138d8fe9fea1", "reviewed": true, "sha256": "c8b7dcc3c010e40e", "target": "fsla/ops/produce.py::produce_decode"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "2270e9f56e357b13", "target": "fsla/ops/produce.py::produce_prefill"}
 {"pinned_at": "8e3e028728d4", "reviewed": true, "sha256": "", "target": "tests/oracle/producer.py"}

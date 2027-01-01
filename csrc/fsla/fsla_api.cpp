@@ -46,7 +46,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def(
       "produce_prefill(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
       "Tensor(a!)[] digits, Tensor(b!)[] scales, Tensor(c!)[] masks, Tensor(d!) values, "
-      "Tensor(e!) density, Tensor(f!) counts, Tensor(g!)[] lo, Tensor(h!)? gains, Tensor(i!)? maxima, "
+      "Tensor(e!) density, Tensor(f!) counts, Tensor(g!)? gains, Tensor(h!)? maxima, "
       "int[] widths, int[] codes, int[] gain_slots, int[] descriptor) -> ()");
 
   m.def(
@@ -87,7 +87,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def(
       "produce_prefill_backward(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
       "Tensor[] read, Tensor[] write, Tensor[] read_scale, Tensor[] write_scale, Tensor[] masks, int[] slots, "
-      "Tensor[] read_lo, Tensor[] write_lo, Tensor gains, Tensor maxima, Tensor[] d_read, Tensor[] d_write, "
+      "Tensor gains, Tensor maxima, Tensor[] d_read, Tensor[] d_write, "
       "Tensor d_values, Tensor(a!)? dx, Tensor(b!)? d_route_W, Tensor(c!)? d_route_bias, "
       "Tensor(d!)? d_gain_bias, Tensor(e!)? d_v_W, int[] widths, int[] codes, int[] gain_slots, "
       "Tensor(f!) scratch, int[] descriptor) -> ()");

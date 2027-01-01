@@ -141,7 +141,7 @@ def test_isolated_plan_binds_logical_widths_and_matching_consumer(monkeypatch, c
     x = torch.ones(1, 5, 16, dtype=torch.bfloat16)
     with torch.no_grad():
         routes, values, masks, density = produce.produce_prefill(x, layer.routing, layer._weights(x), whole_tiles=True)
-    made = produce.Produced(routes, values, masks, density, None, None, None)
+    made = produce.Produced(routes, values, masks, density, None, None)
     calls = []
 
     def describe(*args):

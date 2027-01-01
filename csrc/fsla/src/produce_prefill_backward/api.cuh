@@ -22,7 +22,7 @@ std::vector<std::int64_t> bytes(std::int64_t device, std::vector<std::int64_t> w
 void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain_bias, Tensor v_W,
          std::vector<Tensor> read, std::vector<Tensor> write, std::vector<Tensor> read_scale,
          std::vector<Tensor> write_scale, std::vector<Tensor> masks,
-         std::vector<std::int64_t> slots, std::vector<Tensor> read_lo, std::vector<Tensor> write_lo,
+         std::vector<std::int64_t> slots,
          Tensor gains, Tensor maxima, std::vector<Tensor> d_read, std::vector<Tensor> d_write,
          Tensor d_values, std::optional<Tensor> dx, std::optional<Tensor> d_route_W,
          std::optional<Tensor> d_route_bias, std::optional<Tensor> d_gain_bias,

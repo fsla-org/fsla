@@ -34,7 +34,7 @@ def _example(widths, channels, terms=1, tokens=64):
     routes = RouteFactors.from_levels(topology, read, write)
     values = torch.full((1, tokens, 1, channels), 0.25, device="cuda", dtype=torch.bfloat16)
     masks, density = fsla.masks_and_density(routes)
-    return Produced(routes, values, masks, density, None, None, None)
+    return Produced(routes, values, masks, density, None, None)
 
 
 def _state(made, order):
@@ -102,7 +102,7 @@ def test_whole_window_shared_digit_rows_preserve_leaf_offsets():
     made = _example((16, 16, 16), 64, tokens=4096)
     order = (2, 1, 0)
     masks, density = fsla.masks_and_density(made.routes, dense=((False,) * 3, (True,) * 3))
-    shared = Produced(made.routes, made.values, masks, density, None, None, None)
+    shared = Produced(made.routes, made.values, masks, density, None, None)
     states = []
     for case in (made, shared):
         initial = _state(case, order)
@@ -131,7 +131,7 @@ def test_secondary_groups_preserve_structural_support():
         block.scale[:, :, 61:] = 0
     made.values[:, 61:] = 0
     masks = Masks(PREFILL, ((None, pack_tokens(live)),), (None, None))
-    active = Produced(made.routes, made.values, masks, density_of_masks(made.routes, masks), None, None, None)
+    active = Produced(made.routes, made.values, masks, density_of_masks(made.routes, masks), None, None)
     first, second = _replay(active, (0, 1), 61)
     expected = 3.0 + 4.0 * live.transpose(1, 2).float()
     assert torch.equal(second, expected)
@@ -155,7 +155,7 @@ def test_live_zero_and_inactive_neighbor():
         block.scale[:, :, 251:] = 0
     made.values[:, 251:] = 0
     masks = Masks(PREFILL, ((pack_tokens(live),),), (None,))
-    active = Produced(made.routes, made.values, masks, density_of_masks(made.routes, masks), None, None, None)
+    active = Produced(made.routes, made.values, masks, density_of_masks(made.routes, masks), None, None)
     dr, = _replay(active, (0,), 251)
     expected = 3.0 + live.transpose(1, 2).float() * 0.25
     assert torch.equal(dr, expected)

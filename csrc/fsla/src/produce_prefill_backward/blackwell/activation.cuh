@@ -71,7 +71,7 @@ __device__ __forceinline__ float combine(const float (&tile)[Groups][Pitch], int
 
 template <int Width>
 struct Exchange {
-  //: A load captures four contiguous FP32 cotangents and four digits of each byte plane.
+  //: A load captures four contiguous FP32 cotangents and four stored digits.
   static constexpr int kVectors = Width / 4;
   static constexpr int kLanes = kVectors < ops::kBallotLanes ? kVectors : ops::kBallotLanes;
   static constexpr int kGroups = kThreads / kLanes;
@@ -115,6 +115,7 @@ __device__ __forceinline__ void activation_worker(const Activation& a) {
   const bool gain = ops::lane_any(a.gain_bias && s.first_level);
   const bool sparse = ops::lane_any(s.code != produce::kSoftmax);
   const bool root = ops::lane_any(s.code == produce::kEntmax15);
+  const bool sparsemax = sparse && !root;
   const bool pull = ops::lane_any(project || route);
   const unsigned column = s.column;
   unsigned support[kDigits]{};
@@ -186,19 +187,14 @@ __device__ __forceinline__ void activation_worker(const Activation& a) {
     bool active[kDigits];
     static_for<kDigits / 4>([&](auto v) {
       const auto at = base + v * kLanes * 4;
-      const auto high = *reinterpret_cast<const uchar4*>(s.hi + at);
-      const auto low = *reinterpret_cast<const char4*>(s.lo + at);
-      const unsigned char digits[]{high.x, high.y, high.z, high.w};
-      const signed char residuals[]{low.x, low.y, low.z, low.w};
+      const auto packed = *reinterpret_cast<const uchar4*>(s.digits + at);
+      const unsigned char digits[]{packed.x, packed.y, packed.z, packed.w};
       static_for<4>([&](auto part) {
         constexpr int j = decltype(v)::value * 4 + decltype(part)::value;
-        const float hi = digits[part];
-        const float lo = residuals[part];
-        p[j] = __fmaf_rn(lo, 1.f / 254.f, hi) * (maximum * (1.f / 255.f));
         const bool bit = (support[j] >> (token % ops::kBallotLanes)) & 1u;
-        const bool contributes = s.code == produce::kSparsemax || p[j] != 0.f;
         const unsigned digit = (lane + v * kLanes) * 4 + part;
-        active[j] = live && digit < s.width && (!sparse || bit) && contributes;
+        active[j] = live && digit < s.width && (!sparse || bit);
+        p[j] = active[j] ? digits[part] * (1.f / 255.f) : 0.f;
       });
     });
 
@@ -209,10 +205,11 @@ __device__ __forceinline__ void activation_worker(const Activation& a) {
       const float factor = u.factor;
       float dot[kDigits];
       static_for<kDigits>([&](auto j) {
-        //: A masked gradient can overflow during scaling even when its factor is zero.
-        const float input = active[j] ? u.grad[j] : 0.f;
+        //: Sparsemax uses the structural mask even when the stored digit is zero.
+        //: Skip zero numerical weights before forming gain-scaled cotangents.
+        const float input = (sparsemax ? active[j] : p[j] != 0.f) ? u.grad[j] : 0.f;
         if (pull) dp[j] = __fmaf_rn(input, u.factor, dp[j]);
-        dot[j] = input * p[j];
+        dot[j] = p[j] != 0.f ? input * (p[j] * maximum) : 0.f;
       });
       if (ops::lane_any(slot >= 0 && (project || gain))) {
         const float derivative = sum<kLanes>(dot) * -expm1f(-factor);
@@ -242,10 +239,9 @@ __device__ __forceinline__ void activation_worker(const Activation& a) {
     if (pull) {
       float weight[kDigits], mass[kDigits], product[kDigits];
       static_for<kDigits>([&](auto j) {
-        float w = p[j];
-        if (sparse) w = root ? ops::sqrt_approx(p[j]) : 1.f;
-        weight[j] = active[j] ? w : 0.f;
-        mass[j] = weight[j];
+        const float w = sparsemax ? static_cast<float>(active[j])
+                                  : (root ? ops::sqrt_approx(p[j] * maximum) : p[j]);
+        weight[j] = mass[j] = w;
         product[j] = weight[j] * dp[j];
       });
       float mean = tree(product);
@@ -253,16 +249,18 @@ __device__ __forceinline__ void activation_worker(const Activation& a) {
       static_for<std::countr_zero(static_cast<unsigned>(kLanes))>([&](auto level) {
         constexpr int kDistance = (kLanes / 2) >> decltype(level)::value;
         mean += ops::lane_xor(mean, kDistance);
-        if (sparse) total += ops::lane_xor(total, kDistance);
+        total += ops::lane_xor(total, kDistance);
       });
-      if (sparse) mean *= ops::rcp_rn_positive(total > 0.f ? total : 1.f);
+      const float inverse = ops::rcp_rn_positive(total > 0.f ? total : 1.f);
+      mean *= inverse;
       //: One quartet can publish aligned pairs with one edge check.
       //: With two quartets the extra packing and edge instructions cost
       //: more than the stores they save. Publish each digit as it retires.
       auto* destination = project ? ops::pin_address(a.z + out + column) : nullptr;
       float dz[kDigits];
       static_for<kDigits>([&](auto j) {
-        dz[j] = active[j] ? weight[j] * (dp[j] - mean) : 0.f;
+        const float w = sparse ? weight[j] : weight[j] * inverse;
+        dz[j] = w != 0.f ? w * (dp[j] - mean) : 0.f;
         if (route) bias[j] += dz[j];
         if constexpr (!kSingleVector) {
           const unsigned digit = (lane + (j / 4) * kLanes) * 4 + j % 4;

@@ -131,7 +131,7 @@ def prepare(kernel: str, fx: dict, *, boundary: bool = False) -> Call:  #: reser
         fx["layer"] = seeded_layer(cell, x.device, bias=True)
     layer = fx["layer"]
     weights = layer._weights(x)
-    made = launch_prefill(x, layer.routing, weights, whole_tiles=True, lo=True)
+    made = launch_prefill(x, layer.routing, weights, whole_tiles=True, save_for_backward=True)
     # Independent of the cell's hidden, projection, bias and synthetic value streams.
     generator = Stream.QUERY.generator(cell.seed, x.device)
     if kernel == "produce_prefill_backward":

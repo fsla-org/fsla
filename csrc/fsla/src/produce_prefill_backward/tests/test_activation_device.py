@@ -92,8 +92,7 @@ def _sample(entry, gradients):
     planes = [block for pair in zip(made.routes.write, made.routes.read, strict=True) for block in pair]
     digits = [b.data.index_select(2, tokens).cpu() for b in planes]
     scales = [b.scale.index_select(2, tokens).cpu() for b in planes]
-    lows = tuple(tuple(lo.index_select(2, tokens).cpu() for lo in blocks) for blocks in made.lo)
-    saved = Produced(_bundle(layout, digits, scales), torch.empty(0), masks, torch.empty(0), lows,
+    saved = Produced(_bundle(layout, digits, scales), torch.empty(0), masks, torch.empty(0),
                      made.gain.index_select(3, tokens).cpu(), made.maxima.index_select(3, tokens).cpu())
     return saved, [x.index_select(2, tokens).cpu() for x in gradients], tokens
 

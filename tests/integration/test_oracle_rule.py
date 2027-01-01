@@ -29,7 +29,6 @@ from tests.oracle.tolerances import (
     PRODUCE_DIGIT,
     PRODUCE_LEVELS,
     PRODUCE_LEVELS_SHARE,
-    PRODUCE_LO_LEVELS,
     PRODUCE_SCALE,
     PRODUCE_VALUES,
     PROJECTION_LOGITS,
@@ -277,8 +276,7 @@ def test_every_derived_term_is_moved_to_the_references_device():
 
 def test_the_producers_rules_grade_each_plane_by_its_own_slot():
     """The producer's plane rules on planted numbers: a scale 0.1% off passes and 1% off fails; a digit one off passes and two
-    off fails; a value inside a bf16 step passes and 5% off fails; a lo-plane level inside 1e-3 of its row's largest passes,
-    past it fails, and an exact zero must rebuild to exactly zero."""
+    off fails; a value inside a bf16 step passes and 5% off fails."""
     scale = torch.tensor([2.0, 1e-3], dtype=torch.float64)
     assert_slots_close(scale * 1.0005, scale, rule=PRODUCE_SCALE, what="a scale inside")
     with pytest.raises(AssertionError):
@@ -291,13 +289,6 @@ def test_the_producers_rules_grade_each_plane_by_its_own_slot():
     assert_slots_close(values * (1 + 2.0 ** -8), values, rule=PRODUCE_VALUES, what="a value inside a bf16 step")
     with pytest.raises(AssertionError):
         assert_slots_close(values * 1.05, values, rule=PRODUCE_VALUES, what="a value past")
-    levels = torch.tensor([[0.0, 0.5, 0.25]], dtype=torch.float64)
-    assert_slots_close(
-        levels + torch.tensor([[0.0, 4e-4, -4e-4]]), levels, rule=PRODUCE_LO_LEVELS, what="inside the row's 1e-3"
-    )
-    for wrong in (torch.tensor([[0.0, 2e-3, 0.0]]), torch.tensor([[1e-9, 0.0, 0.0]])):
-        with pytest.raises(AssertionError):
-            assert_slots_close(levels + wrong, levels, rule=PRODUCE_LO_LEVELS, what="past it, or a zero not exact")
 
 
 @pytest.mark.parametrize("read_terms", [1, 2, 3, 4, 8])

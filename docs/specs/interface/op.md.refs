@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/interface/bundle.md"}
-{"pinned_at": "23dbe8d31db8", "reviewed": true, "sha256": "54281f8e7befd672", "target": "docs/specs/interface/bundle.md#contiguous-rows"}
+{"pinned_at": "6ca95fd7fac8", "reviewed": true, "sha256": "11ae6f751178daaf", "target": "docs/specs/interface/bundle.md#contiguous-rows"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/interface/density.md"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/interface/masks.md"}

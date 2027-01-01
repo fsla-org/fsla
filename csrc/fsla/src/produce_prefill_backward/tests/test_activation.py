@@ -45,14 +45,14 @@ def _fixture(routing, logical):
     live = token < logical
     gains = torch.randint(0, 2, (b, h, layout.gain_columns, t), generator=rng).float() * 64 * live
     maxima = torch.empty(b, h, len(layout.maximum_sides), t)
-    digits, scales, residuals, gradients = [], [], [], []
+    digits, scales, gradients = [], [], []
     masks = [[] for _ in range(layout.read_terms + 1)]
     for i, (width, padded) in enumerate(zip(layout.widths, layout.topology.padded_widths, strict=True)):
         planes = []
         for side in range(layout.read_terms + 1):
             activation = layout.write[i] if not side else layout.terms[side - 1][i]
             if side and layout.read_columns(side - 1, i) is None:
-                hi, lo, maximum, words = planes[0][:4]
+                bytes_, maximum, words = planes[0][:3]
             else:
                 # A distinct rotation per token catches word selection, bit 31 and row pitch errors.
                 d = torch.arange(padded)
@@ -61,26 +61,21 @@ def _fixture(routing, logical):
                 count = 4 ** ((width.bit_length() - 1) // 2)
                 mass = 1 / count
                 high = (rank < count).byte() * 255
-                low = torch.zeros_like(high, dtype=torch.int8)
                 active = rank <= count if activation == entmax(1.5) else rank < count
                 if activation == entmax(2):
-                    # One mass of 1/2, two of 1/4 and where possible an active rounded zero.
-                    mass = 0.5
-                    high = torch.where(rank == 0, 255, torch.where(rank < 3, 128, 0)).byte()
-                    low[rank == 1] = -127
-                    high[rank == 2] = 127
-                    low[rank == 2] = 127
+                    # Keep gains dyadic and include a live bit with a zero byte.
+                    mass = 1.0 if width == 1 else 0.5
+                    high = (rank < min(2, width)).byte() * 255
                     active = rank < min(4, width)
                 maximum = torch.full(shape, mass) * live
-                hi = (high * valid).expand(*shape, padded).contiguous()
-                lo = (low * valid).expand_as(hi).contiguous().view(torch.uint8)
+                bytes_ = (high * valid).expand(*shape, padded).contiguous()
                 words = pack_tokens((active & valid)[None, :, None, :].expand(b, t, h, padded))
                 if not i and side in layout.maximum_sides:
                     maxima[:, :, layout.maximum_sides.index(side)] = maximum
             masks[side].append(words if layout.mask_rows[side - 1][i] else None)
             slot = None if i else layout.gain_offsets[side]
             scale = maximum if slot is None else maximum * gains[:, :, slot]
-            da = torch.randint(-3, 4, hi.shape, generator=rng).float()
+            da = torch.randint(-3, 4, bytes_.shape, generator=rng).float()
             # A three-digit sparsemax divides by three, including tied uses.
             if width == 3:
                 da *= 3
@@ -88,15 +83,15 @@ def _fixture(routing, logical):
                 da.masked_fill_(~unpack_tokens(words, t).transpose(1, 2), torch.finfo(da.dtype).max)
             actual = layout.read_activation(side - 1, i) if side else layout.write[i]
             if actual != entmax(2):
-                da.masked_fill_((hi == 0) & (lo == 0), torch.finfo(da.dtype).max)
+                da.masked_fill_(bytes_ == 0, torch.finfo(da.dtype).max)
             da[..., width:] = torch.finfo(da.dtype).max
             da[:, :, logical:] = -torch.finfo(da.dtype).max
-            planes.append((hi, lo, maximum, words, scale, da))
+            planes.append((bytes_, maximum, words, scale, da))
         for group in (planes[:1], planes[1:]):
-            for column, arrays in ((0, digits), (1, residuals), (4, scales), (5, gradients)):
+            for column, arrays in ((0, digits), (3, scales), (4, gradients)):
                 arrays.append(torch.stack([v[column] for v in group], 2).flatten(1, 2))
     made = Produced(_bundle(layout, digits, scales), torch.empty(0), Masks(PREFILL, masks[1:], masks[0]),
-                    torch.empty(0), (tuple(residuals[1::2]), tuple(residuals[::2])), gains, maxima)
+                    torch.empty(0), gains, maxima)
     return made, gradients
 
 
@@ -164,8 +159,7 @@ def _replay(routing, made, gradients, root=torch.sqrt):
         read = side > 0
         block = (made.routes.read if read else made.routes.write)[level]
         index = slice(side - 1, None, g) if read else slice(None)
-        hi = block.data[:, index].float()
-        lo = made.lo[0 if read else 1][level][:, index].view(torch.int8).float()
+        units = block.data[:, index].float() * (1 / 255)
         plain = next((s for s in uses if level or slots[s] < 0), None)
         if plain is None:
             maximum = made.maxima[:, :, maximum_slot]
@@ -173,34 +167,32 @@ def _replay(routing, made, gradients, root=torch.sqrt):
         else:
             maximum = (made.routes.read[level].scale[:, plain - 1::g] if plain
                        else made.routes.write[level].scale)
-        units = (hi.double() + lo.double() * torch.tensor(1 / 254, dtype=torch.float32)).float()
-        p = units * (maximum.unsqueeze(-1) * (1 / 255))
+        p = units * maximum.unsqueeze(-1)
         lanes = min(32, p.shape[-1] // 4)
         tokens = torch.arange(t)
         words = made.masks.entry(side - 1 if side else g, level)
         active = (maximum[..., None] > 0) & (torch.arange(p.shape[-1]) < widths[level])
         if words is not None:
             active &= ((words[:, :, tokens // 32] >> (tokens % 32)[:, None]) & 1).bool()
-        if code != 2:
-            active &= p != 0
+        contributes = active if code == 2 else active & (units != 0)
         dp = torch.zeros_like(p)
         for use in uses:
             da = gradients[2 * level + 1][:, use - 1::g] if use else gradients[2 * level]
-            da = torch.where(active, da, 0.)
+            da = torch.where(contributes, da, 0.)
             slot = -1 if level else slots[use]
             if slot < 0:
                 dp += da
             else:
                 gain = made.gain[:, :, slot, :, None]
                 dp = (dp.double() + da.double() * gain.double()).float()
-                publish(_butterfly(da, p) * -torch.expm1(-gain), layout.packed_router_width + slot, lanes)
-        if code:
-            weight = active.float() if code == 2 else root(p) * active
-            total = _butterfly(weight)
-            mean = _butterfly(weight, dp) * torch.where(total > 0, total, 1.).reciprocal()
-        else:
-            weight = p
-            mean = _butterfly(p, dp)
+                publish(_butterfly(torch.where(units != 0, da, 0.), p) * -torch.expm1(-gain),
+                        layout.packed_router_width + slot, lanes)
+        weight = active.float() if code == 2 else root(p) * active if code else units * active
+        total = _butterfly(weight)
+        inverse = torch.where(total > 0, total, 1.).reciprocal()
+        mean = _butterfly(weight, dp) * inverse
+        if not code:
+            weight = weight * inverse
         width = widths[level]
         publish((weight * (dp - mean))[..., :width], column, lanes)
         column += width
@@ -213,6 +205,26 @@ def _accumulate(partials, initial):
     for i, tile in enumerate(partials.transpose(1, 2).flatten(0, 1)):
         slots[i % 4] += tile
     return initial + ((slots[0] + slots[2]) + (slots[1] + slots[3]))
+
+
+def test_softmax_normalizes_surviving_digits_without_changing_gain_derivative():
+    term = RoutingTerm((softmax(),))
+    routing = Routing((3,), term, (term,))
+    made, gradients = _fixture(routing, logical=1)
+    made.routes.write[0].data[:, :, 0, :3] = torch.tensor([255, 128, 0], dtype=torch.uint8)
+    made.maxima[:, :, 0, 0] = 0.25
+    made.gain[:, :, 0, 0] = 2
+    gradients[0][:, :, 0, :3] = torch.tensor([3., -2., torch.finfo(torch.float32).max])
+    read, write = (tuple(x.transpose(1, 2) for x in gradients[i::2]) for i in (1, 0))
+    expected = saved_vjp(made, routing, read, write)
+    p = torch.tensor([255., 128., 0.], dtype=torch.float64) / 383
+    dp = torch.tensor([6., -4., 0.], dtype=torch.float64)
+    dz = p * (dp - p @ dp)
+    torch.testing.assert_close(expected[:, 0, :, :3], dz.expand(2, 2, 3))
+    gain = 0.25 * (3. - 2. * 128 / 255) * -torch.expm1(torch.tensor(-2., dtype=torch.float64))
+    torch.testing.assert_close(expected[:, 0, :, 6], gain.expand(2, 2))
+    z, _ = _replay(routing, made, gradients)
+    assert torch.equal(z[:, :1, :16], expected[:, :1].flatten(2).bfloat16())
 
 
 @pytest.mark.parametrize("routing", list(_cases()))

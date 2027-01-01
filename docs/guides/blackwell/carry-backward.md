@@ -110,7 +110,7 @@ independent dot chains against the leading vector and combine them once. Multipl
 result by the outside product for the secondary target. Accumulate the dot against the
 secondary digit before walking the remaining product in reverse. Build products directly
 so that a live zero is differentiable. The transposed support view selects active adds,
-including a live digit that rounded to zero in both stored planes.
+including a live digit that rounded to a zero U8 digit.
 
 ### Register lifetimes
 

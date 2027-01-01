@@ -113,7 +113,7 @@ edges and their FP32 accumulation and return sizes. The three bounds in
 `fsla/execution/memory.py::training_bytes` price forward and each scan order at minimum scratch.
 The selected peak is the larger of the forward and chosen backward bounds after scratch planning.
 Both traversals assemble the full vector result before output projection. The estimate
-counts immutable saves across all blocks and ranges, including joint sums, residuals, maxima,
+counts immutable saves across all blocks and ranges, including joint sums, maxima,
 gains, per-range density and shared masks.
 
 For each legal strategy price both orders of the independent scans. The first pass retains

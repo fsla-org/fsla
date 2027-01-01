@@ -38,7 +38,7 @@ def _host_made(layer, x) -> Produced:
     """The planes the launch writes, in its storage dtypes: the host composition's on the launch's own bf16 inputs, its
     masks carry the sparse solve's strict support."""
     routes, values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
-    return Produced(routes=routes, values=values, masks=masks, density=density, lo=None, gain=None, maxima=None)
+    return Produced(routes=routes, values=values, masks=masks, density=density, gain=None, maxima=None)
 
 
 @pytest.mark.parametrize("name", ("tied", "both_sparse", "grouped"))

@@ -41,7 +41,7 @@ fails if it drifts): change the contract, not the table.
 
 **`produce_prefill`**
 
-| Compute capability | GPUs | levels | width_1 | width_2 | width_3 | width_4 | read_terms | write_heads | hidden | d_v | tokens | batch_terms | solve_softmax | solve_entmax_15 | solve_entmax_2 | copy_tied | residues | Toolchain | Assembler | Status |
+| Compute capability | GPUs | levels | width_1 | width_2 | width_3 | width_4 | read_terms | write_heads | hidden | d_v | tokens | batch_terms | solve_softmax | solve_entmax_15 | solve_entmax_2 | copy_tied | save_for_backward | Toolchain | Assembler | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `sm_100a` | B200 | 1, 2, 3, 4 | 1..256 | 0, 1..256 | 0, 1..256 | 0, 1..256 | 1..16 | 1..2147483647 | 8..2147483647 | 2..256 | 1..2147483647 | 1..536870911 | 0..1 | 0..1 | 0..1 | 0..1 | 0..1 | `cu13` | ptxas 13.5.37 | built |
 

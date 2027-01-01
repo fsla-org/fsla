@@ -128,13 +128,12 @@ def _code(entry) -> int:
 
 @dataclass(frozen=True)
 class Produced:
-    """Prefill outputs, including optional residuals, gains and ungained level-zero maxima."""
+    """Prefill outputs, including optional gains and ungained level-zero maxima."""
 
     routes: RouteFactors
     values: torch.Tensor
     masks: Masks
     density: torch.Tensor
-    lo: tuple[tuple[torch.Tensor, ...], tuple[torch.Tensor, ...]] | None
     gain: torch.Tensor | None
     maxima: torch.Tensor | None
 
@@ -200,11 +199,13 @@ def _cached_produce_decode(device: int, call: tuple[tuple[str, int], ...]) -> De
     return descriptor(kernel="produce_decode", device=device, **dict(call))
 
 
-def prefill_descriptor(x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False) -> Descriptor:
+def prefill_descriptor(
+    x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, save_for_backward: bool = False,
+) -> Descriptor:
     facts = _facts(x, routing, weights)
     if x.shape[1] < 1:
         raise ValueError("the prefill producer requires at least one token")
-    facts.update(tokens=x.shape[1], residues=int(lo))
+    facts.update(tokens=x.shape[1], save_for_backward=int(save_for_backward))
     return _cached_produce_prefill(device_index(x.device), tuple(sorted(facts.items())))
 
 
@@ -276,10 +277,10 @@ def launch_decode(x: torch.Tensor, routing: Routing, weights: ProducerWeights, *
 
 
 def launch_prefill(
-    x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False, whole_tiles: bool = False,
+    x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, save_for_backward: bool = False, whole_tiles: bool = False,
 ) -> Produced:
-    """Write routing tiles, masks, density and values. Training can also save residuals, gains and maxima."""
-    made = prefill_descriptor(x, routing, weights, lo=lo)
+    """Write routing tiles, masks, density and values. Training can also save gains and maxima."""
+    made = prefill_descriptor(x, routing, weights, save_for_backward=save_for_backward)
     _require_forward(x, weights)
     layout = routing.layout()
     topology = layout.topology
@@ -300,7 +301,6 @@ def launch_prefill(
             dtype=dtype, device=device))
 
     digits = rows_of(quant.ROWS.dtype)
-    residues = rows_of(quant.ROWS.dtype) if lo else []
     T = _tile_tokens(digits[0]) if whole_tiles else input_tokens
     zeros, words = layout.mask_rows, -(-T // 32)
 
@@ -320,14 +320,15 @@ def launch_prefill(
     counted = 1 + sum(code != _TIED for code in codes)
     density = torch.empty((B, H_w, 1 + G, D), dtype=torch.uint8, device=device)
     counts = torch.empty((B, H_w, counted), dtype=torch.int64, device=device)
-    gain = torch.empty((B, H_w, layout.gain_columns, T), dtype=torch.float32, device=device) if lo else None
-    maxima = torch.empty((B, H_w, len(layout.maximum_sides), T), dtype=torch.float32, device=device) if lo else None
-    extension().produce_prefill(*_inputs(x, weights), digits, scales, masks, values, density, counts, residues, gain,
+    gain = maxima = None
+    if save_for_backward:
+        gain = torch.empty((B, H_w, layout.gain_columns, T), dtype=torch.float32, device=device)
+        maxima = torch.empty((B, H_w, len(layout.maximum_sides), T), dtype=torch.float32, device=device)
+    extension().produce_prefill(*_inputs(x, weights), digits, scales, masks, values, density, counts, gain,
                                  maxima, widths, codes, slots, list(made.words))
 
     write_masks = tuple(masks[2 * level] if zeros[G][level] else None for level in range(D))
     read_masks = tuple(tuple(write_masks[level] if tied[g][level] else masks[2 * level + 1][g] if zeros[g][level] else None
                              for level in range(D)) for g in range(G))
-    lo_planes = (tuple(residues[1::2]), tuple(residues[0::2])) if lo else None
     return Produced(_bundle(layout, digits, scales), values, Masks(PREFILL, read_masks, write_masks),
-                    density, lo_planes, gain, maxima)
+                    density, gain, maxima)

@@ -66,7 +66,7 @@ def _check_segments(plan, context, x, weights):
                 if not plan.edges:
                     # Output-only training still requires full descriptor admission.
                     _workspace(context, batch, count, length, split)
-                prefill_descriptor(hidden, routing, part, lo=bool(plan.edges))
+                prefill_descriptor(hidden, routing, part, save_for_backward=bool(plan.edges))
                 _prefill_descriptor(widths, plan.channels, _physical(length), batch * count * routing.read_terms,
                                     split, plan.order, device, 0)
 
@@ -91,17 +91,16 @@ def _save(made, num, den):
     rows = tuple(tuple(None if mask is None else slots[id(mask)] for mask in row)
                  for row in (*made.masks.read, made.masks.write))
     return rows, (num, den, made.values, made.density, made.gain, made.maxima,
-                  *(block.data for block in blocks), *(block.scale for block in blocks), *made.lo[0], *made.lo[1], *masks)
+                  *(block.data for block in blocks), *(block.scale for block in blocks), *masks)
 
 
 def _restore(layout, rows, tensors):
     num, den, values, density, gain, maxima, *planes = tensors
     n = layout.D
     routes = _bundle(layout, planes[:2*n], planes[2*n:4*n])
-    lo = (tuple(planes[4*n:5*n]), tuple(planes[5*n:6*n]))
-    masks = planes[6*n:]
+    masks = planes[4*n:]
     table = tuple(tuple(None if slot is None else masks[slot] for slot in row) for row in rows)
-    return Produced(routes, values, Masks(PREFILL, table[:-1], table[-1]), density, lo, gain, maxima), num, den
+    return Produced(routes, values, Masks(PREFILL, table[:-1], table[-1]), density, gain, maxima), num, den
 
 
 def _forward(node, plan, x, weights):
@@ -115,7 +114,7 @@ def _forward(node, plan, x, weights):
     def run(block, bounds, state):
         b, t, h = _segment(block, bounds)
         part = block_weights(weights, block, plan.channels)
-        made = launch_prefill(x[b, t], plan.routing, part, lo=bool(plan.edges), whole_tiles=True)
+        made = launch_prefill(x[b, t], plan.routing, part, save_for_backward=bool(plan.edges), whole_tiles=True)
         num, den = training_forward(made, state, plan.order, vectors[b, t, h])
         if plan.edges:
             rows, planes = _save(made, num, den)

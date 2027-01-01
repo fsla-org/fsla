@@ -1,6 +1,6 @@
 {
   "name": "call",
-  "doc": "Prefill produces the bundle, values, masks and density. The training forward can also save residuals and gains. The depth part supplies the logical widths.",
+  "doc": "Prefill produces the bundle, values, masks and density. The training forward can also save gains and ungained maxima. The depth part supplies the logical widths.",
   "facts": {
     "read_terms": {
       "value": {
@@ -72,12 +72,12 @@
       },
       "declared_by": "common/produce/operands.cuh: a tied read entry is its write level's copy (code -1)"
     },
-    "residues": {
+    "save_for_backward": {
       "value": {
         "lo": 0,
         "hi": 1
       },
-      "declared_by": "fsla/ops/produce.py selects whether to save residuals and gains with the lo keyword."
+      "declared_by": "fsla/ops/produce.py selects whether to save gains and ungained maxima with the save_for_backward keyword."
     }
   }
 }

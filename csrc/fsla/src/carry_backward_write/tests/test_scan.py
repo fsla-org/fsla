@@ -34,7 +34,7 @@ def _draw(widths, channels, terms, logical, *, heads=1, sparse=False):
     masks, density = fsla.masks_and_density(routes)
     v = torch.zeros(1, tokens, heads, channels, dtype=torch.bfloat16, device="cuda")
     v[:, :logical, :, 0], v[:, :logical, :, -1] = 1, -2
-    return Produced(routes, v, masks, density, None, None, None)
+    return Produced(routes, v, masks, density, None, None)
 
 
 def _terms(made):
@@ -52,7 +52,7 @@ def _segment(widths, channels, terms, logical, *, sparse=False, dense_reads=Fals
     if dense_reads:
         dense = [[True] * len(widths)] * terms + [[False] * len(widths)]
         masks, density = fsla.masks_and_density(r, dense=dense)
-        made = Produced(r, made.values, masks, density, None, None, None)
+        made = Produced(r, made.values, masks, density, None, None)
     dn, dd, dw, dv = _terms(made)
     dn[:, :, :logical, 0], dn[:, :, :logical, -1] = 1, -0.5
     dd[:, :, :logical] = 1 - 2 * (torch.arange(logical, device="cuda") % 2)
@@ -152,7 +152,7 @@ def test_writer_zero_keeps_structural_gradient_and_distinct_channels():
     live = torch.ones(1, 64, 1, 16, dtype=torch.bool, device="cuda")
     live[..., 1] = False
     masks = Masks(PREFILL, made.masks.read, (pack_tokens(live),))
-    made = Produced(r, made.values, masks, density_of_masks(r, masks), None, None, None)
+    made = Produced(r, made.values, masks, density_of_masks(r, masks), None, None)
     dn, dd, dw, dv = _terms(made)
     state = torch.zeros(1, 1, 16, 73, device="cuda")
     state[..., :72] = torch.arange(72, device="cuda")

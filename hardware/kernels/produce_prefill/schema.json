@@ -106,11 +106,11 @@
       "doc": "1 when some read entry is tied to its write level, copied rather than solved"
     },
     {
-      "name": "residues",
+      "name": "save_for_backward",
       "type": "int",
       "unit": "0 or 1",
       "read": "CALL",
-      "doc": "1 when the training forward saves the low-order residual planes and gains for the gradient (fsla/ops/produce.py `lo`)."
+      "doc": "1 when the training forward saves the gains and ungained maxima for the gradient (fsla/ops/produce.py `save_for_backward`)."
     }
   ]
 }

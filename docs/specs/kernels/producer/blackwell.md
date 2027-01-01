@@ -29,7 +29,7 @@ Read-only inputs can share storage. Decode's routing and gain bias reads extend 
 16-byte boundary of each map's origin. No output may occupy that prefix. The read ends at
 the logical end of the slice. Prefill reads only the declared bias elements. Disjoint byte
 ranges within one allocation are valid.
-The digit, scale, mask and optional residual lists each hold a write plane and then a read plane
+The digit, scale and mask lists each hold a write plane and then a read plane
 per level. The solve codes follow side order, with the write first and each read term in turn.
 
 ### Ownership
@@ -92,17 +92,16 @@ time, and within a stage the pair's live blocks.
    its scale.
 5. **Quantize and store.** A thread writes a contiguous row at the [aligned width](../producer.md#aligned).
    Width 16 takes one 16-byte store. For wider rows the thread pairs consecutive chunks in a 32-byte
-   store. The last partial chunk can pair with a wholly padded chunk. Saved residues follow the same
-   layout. Each chunk still produces its own mask words before the paired store.
+   store. The last partial chunk can pair with a wholly padded chunk. Each chunk still produces its own mask words
+   before the paired store.
    A term's first level multiplies its scale
    by the term's gain, the softplus of its gain column's sum with its bias; the gain columns ride in the head's first
    tile and a thread holds its tokens' gains for the head's other tiles. A [tied](../../interface/routing.md#tied-copies)
    level's digits are the write level's, stored again in the term's plane with the term's own scale. A level whose
    activation can make exact zeros also gets its [mask](../../interface/masks.md#mask-bit): one ballot a digit column
    across the warp's 32 tokens is the mask word. A valid token contributes a bit if its centered
-   logit exceeds the final threshold, before squaring and rounding. The arm with the
-   [lo plane](../../precision/lo-plane.md) saves signed residuals, gains and the ungained maximum
-   of each level-zero solve with gains on every use.
+   logit exceeds the final threshold, before squaring and rounding. The training arm also writes
+   [saved gains and ungained maxima](../../precision/producer-backward.md).
 6. **Values.** The value columns ride in one of the head's tiles and take no solve. Their sums round once to BF16 and
    are stored from registers, token-major.
 7. **Density.** Each sequence and write head has its own counters. For each masked row a

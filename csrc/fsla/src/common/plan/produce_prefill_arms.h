@@ -9,17 +9,17 @@
 namespace fsla::plan {
 
 struct ProducePrefillArm {
-  int residues;
+  int save_for_backward;
   constexpr bool operator==(const ProducePrefillArm&) const = default;
 
-  constexpr bool operator<(const ProducePrefillArm& o) const { return residues < o.residues; }
+  constexpr bool operator<(const ProducePrefillArm& o) const { return save_for_backward < o.save_for_backward; }
 };
 
 using ProducePrefillReach = Reach<ProducePrefillArm, 2>;
 
 constexpr ProducePrefillReach produce_prefill_reach(const produce_prefill::Facts& d) {
   ProducePrefillReach r;
-  fork(eq(produce_prefill::Reader::residues(d), 0), [&] { r.arm({0}); }, [&] { r.arm({1}); });
+  fork(eq(produce_prefill::Reader::save_for_backward(d), 0), [&] { r.arm({0}); }, [&] { r.arm({1}); });
   return r;
 }
 

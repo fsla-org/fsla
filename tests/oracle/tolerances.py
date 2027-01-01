@@ -107,7 +107,7 @@ ENTMAX_GRADIENTS = Rule(
 STORED_LEVELS = Rule("stored bf16 levels", clauses=(Clause(atol=1.52e-1), Clause(atol=BF16_RTOL, rtol=BF16_RTOL)))
 #: Host composition only. The torch gradient is rounded to BF16 and compared with the closed form at
 #: the same activation values. Its BF16 rounding allowance does not apply to the fused producer's FP32
-#: pullback from high bytes, signed residuals, explicit support and saved gains.
+#: pullback from U8 digits, explicit support and saved gains.
 ENTMAX_GRADIENTS_FROM_STORED = Rule(
     "entmax gradients from stored values", clauses=(Clause(atol=ENTMAX_GRAD_ATOL, rtol=BF16_RTOL),)
 )
@@ -128,15 +128,6 @@ PRODUCE_DIGIT = Rule("produce digit", clauses=(Clause(atol=PRODUCE_DIGIT_ATOL),)
 #: The value plane within a bf16 step of the composition's: ``2^-7`` of the slot, over the plane's own ``2^-7`` of its largest.
 PRODUCE_VALUES = Rule("produce values", clauses=(),
                       derive=lambda reference, cell: (Clause(atol=2.0 ** -7 * float(reference.abs().max()), rtol=2.0 ** -7),))
-#: With the lo plane, each level rebuilt from its hi digit and lo byte within 1e-3 of ITS ROW's largest (the reference's
-#: last axis), an exact zero rebuilt to exactly zero (a slot whose level is zero has no allowance).
-PRODUCE_LO_LEVELS = Rule(
-    "produce lo-plane levels",
-    clauses=(),
-    derive=lambda reference, cell: (
-        Clause(atol=torch.where(reference == 0, 0.0, 1e-3 * reference.abs().amax(-1, keepdim=True))),
-    ),
-)
 #: THE QUANTIZATION ITSELF: each level-side's u8 rows as every kernel and the oracle read them (``digit / 255 x scale`` in
 #: fp32, `fsla.operands.quant.ScaledBlock.dequantized`) against the fp64 floating level the producer quantizes, DERIVED from
 #: the two clauses above, not measured. The composition's digit is ``rint`` of the fp32 ``255 level / max``, four fp32
@@ -449,7 +440,6 @@ RULES = (
     PRODUCE_SCALE,
     PRODUCE_DIGIT,
     PRODUCE_VALUES,
-    PRODUCE_LO_LEVELS,
     PRODUCE_LEVELS,
     PRODUCE_GAIN,
     INTRA_NUM,

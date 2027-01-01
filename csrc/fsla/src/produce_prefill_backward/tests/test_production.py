@@ -46,7 +46,7 @@ def test_projection_graph(allowance):
     parent = torch.randn(2, 149, 384, device="cuda", dtype=torch.bfloat16)
     x = parent[:, 3:132]
     weights = layer._weights(x)
-    made = launch_prefill(x, routing, weights, whole_tiles=True, lo=True)
+    made = launch_prefill(x, routing, weights, whole_tiles=True, save_for_backward=True)
     rng = torch.Generator(device=x.device).manual_seed(107)
     call = _projection(made, layer, x, weights, rng)
     expected, cells = produce_prefill_backward.reference(call)

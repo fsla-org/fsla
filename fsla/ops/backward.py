@@ -268,8 +268,8 @@ def bind_produce_prefill_backward(x, routing, weights: ProducerWeights, made, d_
     """Reduce uses of a solve once, then add into the requested FP32 projection gradients."""
     outputs = dx, dweights.route_W, dweights.route_bias, dweights.gain_bias, dweights.v_W
     desc = projection_descriptor(x, routing, weights, edge_mask(*outputs))
-    if made.lo is None or made.gain is None or made.maxima is None:
-        raise ValueError("producer backward requires residues, gains and ungained maxima")
+    if made.gain is None or made.maxima is None:
+        raise ValueError("producer backward requires gains and ungained maxima")
     layout = routing.layout()
     if made.routes.topology != layout.topology or made.routes.tokens != _length(x.shape[1]):
         raise ValueError("saved producer topology or token count differs from its input")
@@ -287,6 +287,6 @@ def bind_produce_prefill_backward(x, routing, weights: ProducerWeights, made, d_
     geometry = _routing(layout)
     scratch = (allocation or _workspace("produce_prefill_backward", desc, *geometry)).allocate(x.device)
     return partial(extension().produce_prefill_backward, *_inputs(x, weights), *_factors(made),
-                   list(made.lo[0]), list(made.lo[1]), made.gain, made.maxima,
+                   made.gain, made.maxima,
                    _gradients(made.routes.read, d_read, "d_read"), _gradients(made.routes.write, d_write, "d_write"),
                    d_values, *outputs, *geometry, scratch, list(desc.words))

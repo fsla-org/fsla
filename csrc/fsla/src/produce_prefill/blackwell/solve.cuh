@@ -29,11 +29,6 @@ using produce::kDigits;
 using produce::kByteOfEach;
 using produce::rounded_digit;
 using produce::softplus;
-using produce::kRound;
-//: FIXED by fp32's unit staying 1 from 2^23 to 2^24: a signed residue added at their middle keeps its low byte.
-inline constexpr float kRoundSigned = 12582912.0f;
-//: FIXED by the u8 rows' largest digit and the lo plane's scale (docs/specs/precision/lo-plane.md).
-inline constexpr float kResidues = 254.0f;
 //: FIXED by a routing tile's 64 tokens of 16-byte lines and a mask word's 32 tokens.
 inline constexpr int kTileTokens = Layout::kRowTokens, kWordTokens = 32;
 
@@ -173,13 +168,13 @@ struct InTensor {
   }
 };
 
-//: A chunk's lines: its digits and their residues, and the row's count of the token's live digits.
+//: A chunk's lines: its digits and the row's count of the token's live digits.
 struct Lines {
-  uint4 digits, residues;
+  uint4 digits;
   unsigned live;
 };
 
-template <int Residues>
+template <int SaveForBackward>
 struct Row {
   //: The largest of a chunk and `least`, on four chains from it.
   __device__ __forceinline__ static float greatest(const Chunk& x, float least) {
@@ -215,12 +210,12 @@ struct Row {
   };
 
   //: @region quantize
-  //: Sixteen values of a row's largest as 1, four at a time: their digits, the token's residues and, of a level that
+  //: Sixteen values of a row's largest as 1, four at a time: their digits and, of a level that
   //: can make zeros, each digit's mask word of the warp, stored as it is made.
   template <bool Masked, class Value>
   __device__ __forceinline__ static void quantize(const Token& at, const Words& words, Lines& out,
                                                   Value&& value) {
-    unsigned digits[kChunk / 4], residues[kChunk / 4] = {};
+    unsigned digits[kChunk / 4];
     static_for<kChunk / 4>([&](auto g) {
       constexpr int kGroup = decltype(g)::value, kAt = 4 * kGroup;
       float d[4];
@@ -231,10 +226,6 @@ struct Row {
         const float y = coefficient.unit;
         if constexpr (Masked) active[kOf] = coefficient.active && at.digits != 0.0f;
         d[kOf] = rounded_digit(y, at.digits);
-        if constexpr (Residues != 0) {
-          const float r = fmaf(fmaf(y, at.digits, kRound - d[kOf]), kResidues, kRoundSigned);
-          residues[kGroup] |= (__float_as_uint(r) & 0xffu) << (8 * kOf);
-        }
       });
       digits[kGroup] = ops::pack_byte4(__float_as_uint(d[0]), __float_as_uint(d[1]),
                                        __float_as_uint(d[2]), __float_as_uint(d[3]), kByteOfEach);
@@ -250,7 +241,6 @@ struct Row {
       }
     });
     out.digits = {digits[0], digits[1], digits[2], digits[3]};
-    out.residues = {residues[0], residues[1], residues[2], residues[3]};
   }
 
   //: A side's plane of a level: the write's of the token's head, or a read term's.
@@ -292,10 +282,8 @@ struct Row {
         ops::store_global_u256_if(address, lo, hi, at.stored && paired);
       };
       emit(level.digits[plane.kind], previous.digits, out.digits);
-      if constexpr (Residues != 0) emit(level.lo[plane.kind], previous.residues, out.residues);
     });
     previous.digits = out.digits;
-    if constexpr (Residues != 0) previous.residues = out.residues;
   }
 
   //: A chunk past the row's logical width, up to its aligned width: zero lines and zero mask words.
@@ -315,7 +303,7 @@ struct Row {
   __device__ __forceinline__ static void scale(const Arguments& args, const Job& job,
                                                const Token& at, const Held& held, float value) {
     const auto& level = args.level[job.target.level];
-    if constexpr (Residues != 0) {
+    if constexpr (SaveForBackward != 0) {
       const int slot = args.maximum_slot[job.target.side];
       if (job.target.level == 0 && slot >= 0) {
         const unsigned index = (at.plane * args.maximum_count + slot) * args.tokens + at.token;

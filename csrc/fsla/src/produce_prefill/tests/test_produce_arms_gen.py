@@ -33,7 +33,7 @@ def test_the_public_contract_and_internal_build_reach_exactly_their_arms(tmp_pat
     assert run.returncode == 0, run.stderr
     filename = "produce_prefill_arm_rows.json"
     public = json.loads((out / filename).read_text())
-    assert public == {"family": "produce_prefill", "key": ["residues"], "arms": [[0], [1]]}
+    assert public == {"family": "produce_prefill", "key": ["save_for_backward"], "arms": [[0], [1]]}
     plan = ROOT / "csrc" / "fsla" / "produce_prefill_plan" / filename
     assert json.loads(plan.read_text()) == {**public, "arms": [[0], [1]]}
 

@@ -47,7 +47,7 @@ The producer entries have independent registries and matchers. Both take logical
 or zero for absent levels, and use the same alignment rule.
 
 * `produce_prefill` takes the token count. Its matcher (`common/plan/produce_prefill_arms.h`) selects
-  `residues`. Training forward requests `residues=1` through `lo=True` to save low-order planes and gains.
+  `save_for_backward`. Training forward requests `save_for_backward=1` to save gains and ungained maxima.
   The launch checks the supplied planes and gains against the descriptor before writing any output.
 * `produce_decode` requires [one token per sequence](../kernels/producer.md#decode-mode) at the call boundary.
   Its matcher (`common/plan/produce_decode_arms.h`) selects `stamp`. Public calls are unstamped.

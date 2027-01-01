@@ -5,7 +5,7 @@
 {"pinned_at": "68589c4397c6", "reviewed": true, "sha256": "bef8d546cfc9eb2a", "target": "docs/guides/bank-conflicts.md#the-bank-model"}
 {"pinned_at": "732b957c3714", "reviewed": true, "sha256": "2d79bfab00705657", "target": "docs/guides/pipelining.md#sharing-a-resource"}
 {"pinned_at": "b80071940c4e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/prefill-backward.md"}
-{"pinned_at": "bae1ccdabcf3", "reviewed": true, "sha256": "c8b6d1dda8d5634a", "target": "docs/specs/kernels/prefill-backward.md#support-and-precision"}
+{"pinned_at": "6ca95fd7fac8", "reviewed": true, "sha256": "aab62ac22f7eaadd", "target": "docs/specs/kernels/prefill-backward.md#support-and-precision"}
 {"pinned_at": "d3c0ff706382", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/producer/blackwell.md"}
 {"pinned_at": "78449e720d41", "reviewed": true, "sha256": "b47a19fd8437632e", "target": "docs/specs/kernels/producer/blackwell.md#registers"}
 {"pinned_at": "8e3e028728d4", "reviewed": true, "sha256": "1cd511ccd1e85569", "target": "docs/specs/kernels/producer/blackwell.md#the-decode-form"}

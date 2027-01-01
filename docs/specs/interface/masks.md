@@ -20,9 +20,9 @@ exposed: <a id="suggestion"></a>the masks are a suggestion the kernels may take.
 <a id="mask-bit"></a>The prefill producer records the structural support of each sparse solve. A logical
 digit is active exactly when its centered logit strictly exceeds the solver's final threshold. Ties
 are inactive. This decision precedes normalization, squaring, byte rounding and gains. The computed
-threshold depends on solver precision. A positive activation can round to zero in both saved bytes
+threshold depends on solver precision. A positive activation can round to a zero U8 digit
 and still have an active bit. Tied reads reuse the write mask, including when their gains differ.
-The producer uses this same rule with and without saved residuals.
+The producer uses this same rule with and without backward saves.
 
 <a id="no-mask-dense"></a>Softmax has no mask. Its density is the logical width divided by the aligned
 width. The producer clears sparse bits for both token and digit padding.
