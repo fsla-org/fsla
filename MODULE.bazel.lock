@@ -242,7 +242,7 @@
     "@@fsla_devtools+//bazel:extensions.bzl%environment": {
       "general": {
         "bzlTransitiveDigest": "I7HF4VIYv4DYDETYUyczsdSL4VLmq1qCpWJ+OcQboZ8=",
-        "usagesDigest": "73ruwpOoUy290XDEeS3Jv/UYPmGpNdocFYKuLLK39ew=",
+        "usagesDigest": "SclIEW9bjOjYrupVZZyAuhIDs51AecVzjAO/ZCk9aXc=",
         "recordedInputs": [
           "REPO_MAPPING:,fsla_devtools fsla_devtools+",
           "REPO_MAPPING:,fsla_pypi rules_python++pip+fsla_pypi",
@@ -312,8 +312,8 @@
             "repoRuleId": "@@fsla_devtools+//bazel/private/repo:data.bzl%data_repo",
             "attributes": {
               "remote": "https://github.com/fsla-org/fsla-results",
-              "commit": "d95900ee4f018b38c3abf4b9afb50bd8ae3f53c9",
-              "sha256": "0d3840de97492708d48623160b8cc27a7285bb52cb893c81bfad4cd5176cbd40"
+              "commit": "b6a384f7b4defdf61d9ea58b54c9ae5facf4e047",
+              "sha256": "f7027e07b9ac21fe6b28f9762d4c78af6f82dbf0d983940916b0127d4914f925"
             }
           },
           "fsla_cells": {
