@@ -95,12 +95,14 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   // ---- the planner: the descriptors (host only) ------------
   m.def("fsla_carry_arms() -> int[][]");
   m.def("fsla_produce_decode_arms() -> int[][]");
+  m.def("fsla_produce_prefill_backward_arms() -> int[][]");
   m.def("fsla_produce_prefill_arms() -> int[][]");
   m.def("fsla_carry_backward_plan_arms() -> int[][]");
   m.def("fsla_carry_backward_read_arms() -> int[][]");
   m.def("fsla_carry_backward_write_arms() -> int[][]");
   m.def("fsla_carry_plan_arms() -> int[][]");
   m.def("fsla_readout_arms() -> int[][]");
+  m.def("fsla_intra_backward_arms() -> int[][]");
   m.def("fsla_readout_backward_arms() -> int[][]");
   m.def("readout(Tensor num, Tensor den, Tensor(a!) y, float eps, int[] descriptor) -> ()");
   m.def("fsla_intra_arms() -> int[][]");
@@ -141,6 +143,7 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("produce_decode", TORCH_BOX(&fsla::produce_decode::run));
   m.impl("produce_prefill", TORCH_BOX(&fsla::produce_prefill::run));
   m.impl("fsla_produce_decode_arms", TORCH_BOX(&fsla::produce_decode::arms));
+  m.impl("fsla_produce_prefill_backward_arms", TORCH_BOX(&fsla::produce_prefill_backward::arms));
   m.impl("fsla_produce_prefill_arms", TORCH_BOX(&fsla::produce_prefill::arms));
   m.impl("fsla_carry_backward_plan_arms", TORCH_BOX(&fsla::carry_backward_plan::arms));
   m.impl("fsla_carry_backward_read_arms", TORCH_BOX(&fsla::carry_backward_read::arms));
@@ -151,6 +154,7 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("fsla_decode_arms", TORCH_BOX(&fsla::decode::arms));
   m.impl("decode", TORCH_BOX(&fsla::decode::run));
   m.impl("fsla_readout_arms", TORCH_BOX(&fsla::readout::arms));
+  m.impl("fsla_intra_backward_arms", TORCH_BOX(&fsla::intra_backward::arms));
   m.impl("fsla_readout_backward_arms", TORCH_BOX(&fsla::readout_backward::arms));
   m.impl("readout", TORCH_BOX(&fsla::readout::run));
   m.impl("fsla_call_facts", TORCH_BOX(&fsla::plan::fsla_call_facts));

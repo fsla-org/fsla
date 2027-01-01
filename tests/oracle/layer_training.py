@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import torch
 from fsla_devtools.compare.pair import Pair
@@ -14,12 +15,13 @@ from fsla.execution.strategies import TokenFirst
 from fsla.ops.constants import READOUT_EPS
 from fsla.ops.prefill import training_forward
 from fsla.ops.produce import launch_prefill
+from hardware.kernels.prefill_backward.tests.oracle_pair import gradient_cells
 from measure.training import TrainingCall, fixture
 from tests.oracle.backward_inputs import high_levels, saved_fixture
 from tests.oracle.backward_reference import carry_backward_reference, intra_backward_reference, readout_seeds
 from tests.oracle.producer import layer_cells
-from tests.oracle.stored_vjp import saved_vjp
-from tests.oracle.tolerances import BACKWARD_DIAGNOSTIC
+from tests.oracle.stored_vjp import fp32_gamma, saved_vjp
+from tests.oracle.tolerances import TRAINING_GRADIENT, U_BF16, TrainingCell, attention_error, bf16_rounding
 
 
 @dataclass
@@ -48,22 +50,45 @@ def _subject(call):
     return {"output": y.detach(), **dict(zip(inputs, gradients, strict=True))}
 
 
-def _attention(made, layer, num, den, dy, entry, adjoint, window):
-    """Differentiate the joint normalization and both contributions to each logical level."""
+def _attention(made, layer, num, den, dy, entry, adjoint, window, absolute, terminal, total):
+    """Differentiate the joint normalization and propagate projection error before cancellation."""
     length = dy.shape[1]
-    dn, dd = readout_seeds(num[:, :, :length].transpose(1, 2), den[:, :, :length].transpose(1, 2), dy, READOUT_EPS)
+    num = num[:, :, :length].transpose(1, 2)
+    den = den[:, :, :length].transpose(1, 2)
+    dn, dd = readout_seeds(num, den, dy, READOUT_EPS)
     operands = (*high_levels(made, length), made.values[:, :length], layer.routing.widths, window, dn, dd)
     cr, cw, cv, previous = carry_backward_reference(*operands, state_in=entry, d_state_out=adjoint)
-    ir, iw, iv = intra_backward_reference(*operands)
+    denominator = den.double() + READOUT_EPS
+    numerator = absolute / denominator.unsqueeze(-1)
+    mass = (num.double().abs() * absolute).sum(-1) / denominator.square()
+    (ir, iw, iv), local, dots = intra_backward_reference(
+        *operands, with_magnitudes=True, mass_magnitude=mass, numerator_magnitude=numerator)
+    call = SimpleNamespace(made=made, tokens=length)
+    cells, previous_size = gradient_cells(call, (*operands[:-2], numerator, dd), local, dots, mass, layer.d_v,
+                                          entry=entry, terminal=terminal, total=total, projection=layer.o_proj.weight.size(0))
 
     def factors(carry, intra):
         tail = made.routes.tokens - length
         return tuple(torch.nn.functional.pad(c + i, (0, 0, 0, 0, 0, tail)) for c, i in zip(carry, intra, strict=True))
 
-    dz = saved_vjp(made, layer.routing, factors(cr, ir), factors(cw, iw))[:, :length]
+    read, write = factors(cr, ir), factors(cw, iw)
+
+    def errors(side, planes):
+        result = []
+        for i, plane in enumerate(planes):
+            cell = cells[f"{side}.{i}"]
+            pad = cell.scan.magnitudes.size(-1) - plane.size(-1)
+            padded = torch.nn.functional.pad(plane.transpose(1, 2), (0, pad))
+            result.append(attention_error(padded, cell).transpose(1, 2)[..., :plane.size(-1)])
+        return tuple(result)
+
+    dz, ez = saved_vjp(made, layer.routing, read, write, with_error=True,
+                       input_error=(errors("read", read), errors("write", write)))
     dv = cv + iv
     dv[..., layer.d_v:] = 0
-    return dz, dv.flatten(2), previous
+    padded = torch.nn.functional.pad(dv, (0, 0, 0, 0, 0, made.routes.tokens - length))
+    ev = attention_error(padded, cells["values"])[:, :length]
+    return dz[:, :length], dv.flatten(2), previous, ez[:, :length], ev.flatten(2), previous_size
 
 
 def _replay(layer, x, strategy, shape):
@@ -103,8 +128,34 @@ def _replay(layer, x, strategy, shape):
     return vectors, saved
 
 
+def _projection_error(errors, columns, slices, operands, gradients, error, additions):
+    """Propagate attention and solve errors through each FP32 projection accumulator."""
+    b, t, h, channels = slices
+    x, wr, wv = (v.abs() for v in operands)
+    dz, dv = (v.abs() for v in gradients)
+    ez, ev = error
+    rows = x.size(0) * x.size(1)
+    tiles = x.size(0) * ((x.size(1) + 63) // 64)
+    # Include the tree of tiles and the additions across segments and head blocks.
+    bias = (ez + fp32_gamma(64 + tiles + 4 + additions) * (dz + ez)).sum(dim=(0, 1))
+    if "route_bias" in errors:
+        errors["route_bias"][h] += bias[:, :columns]
+    if "gain_bias" in errors:
+        errors["gain_bias"][h] += bias[:, columns:]
+    ez = ez + bf16_rounding(dz + ez)
+    ev = ev + bf16_rounding(dv + ev)
+    gx = fp32_gamma(dz.size(2) * dz.size(3) + dv.size(-1) + 1 + additions, 2**-23)
+    gw = fp32_gamma(rows + tiles + 8 + additions, 2**-23)
+    errors["hidden_states"][b, t] += (torch.einsum("bthc,hck->btk", ez + gx * (dz + ez), wr)
+                                       + (ev + gx * (dv + ev)) @ wv)
+    if "route_W" in errors:
+        errors["route_W"][h] += torch.einsum("bthc,btk->hck", ez + gw * (dz + ez), x)
+    if "v_proj.weight" in errors:
+        errors["v_proj.weight"][channels] += torch.einsum("btv,btk->vk", ev + gw * (dv + ev), x)
+
+
 @torch.no_grad()
-def _reference(call):
+def _reference(call, *, forward_only=False):
     """Use actual forward saves. Independent forward comparisons check how those operands were computed."""
     if call.selection is None:
         raise RuntimeError("the training reference requires an observed execution plan")
@@ -115,18 +166,40 @@ def _reference(call):
     projection = layer.o_proj.weight.double()
     out = {name: torch.zeros_like(tensor, dtype=torch.float64) for name, tensor in call.data.targets().items()}
     out["output"] = flat @ projection.T
+
+    # The independent replay and the original readout each round their
+    # attention vectors to BF16 before the projection. Bound both conversions
+    # on absolute products, before cancellation in either projection direction.
+    def projection_error(terms, magnitude):
+        gamma = fp32_gamma(terms, 2**-23)
+        return ((1 + U_BF16) * (1 + gamma) / (1 - U_BF16) - 1) * magnitude
+
+    output_error = projection_error(flat.size(-1), flat.abs() @ projection.abs().T)
+    if forward_only:
+        return {"output": out["output"]}, {"output": TrainingCell(magnitudes=output_error, narrow=True)}
     if "o_proj.weight" in out:
         out["o_proj.weight"] = dy.flatten(0, 1).T @ flat.flatten(0, 1)
     dvec = (dy @ projection).view_as(vectors)
     dvec[..., layer.d_v:] = 0
 
+    # Sum absolute products before the output projection can cancel.
+    sizes = (dy.abs() @ projection.abs()).view_as(vectors)
+    sizes[..., layer.d_v:] = 0
+    errors = {name: torch.zeros_like(value) for name, value in out.items()}
+    errors["output"] = output_error
+    if "o_proj.weight" in out:
+        terms = dy.flatten(0, 1).abs().T @ flat.flatten(0, 1).abs()
+        errors["o_proj.weight"] = projection_error(flat.size(0) * flat.size(1), terms)
+
     columns = layer.routing.layout().packed_router_width
     for block, ranges in saved.items():
         b, h = slice(*block.batch), slice(*block.heads)
         channels = slice(h.start * layer.op_d_v, h.stop * layer.op_d_v)
-        adjoint = None
+        adjoint = terminal = None
+        total = sum(made.routes.tokens for _, made, *_ in ranges)
         for t, made, num, den, entry in reversed(ranges):
-            dz, dv, adjoint = _attention(made, layer, num, den, dvec[b, t, h], entry, adjoint, context.window)
+            dz, dv, adjoint, ez, ev, terminal = _attention(
+                made, layer, num, den, dvec[b, t, h], entry, adjoint, context.window, sizes[b, t, h], terminal, total)
             local = x[b, t].double()
             dx = torch.einsum("bthc,hck->btk", dz, layer.route_W[h].double())
             out["hidden_states"][b, t] += dx + dv @ layer.v_proj.weight[channels].double()
@@ -139,9 +212,14 @@ def _reference(call):
                 out["route_bias"][h] += bias[:, :columns]
             if "gain_bias" in out:
                 out["gain_bias"][h] += bias[:, columns:]
-    return out, {}
+            operands = local, layer.route_W[h].double(), layer.v_proj.weight[channels].double()
+            _projection_error(errors, columns, (b, t, h, channels), operands, (dz, dv), (ez, ev),
+                              max(len(saved), len(ranges)))
+    targets = {"output": x, **call.data.targets()}
+    return out, {name: TrainingCell(magnitudes=value, narrow=targets[name].dtype == torch.bfloat16)
+                 for name, value in errors.items()}
 
 
 _SLOTS = ("output", "hidden_states", "route_W", "v_proj.weight", "o_proj.weight", "route_bias", "gain_bias")
 training = Pair(name="training", cells=layer_cells, prepare=_prepare, subject=_subject, reference=_reference,
-                slots=dict.fromkeys(_SLOTS, BACKWARD_DIAGNOSTIC))
+                slots=dict.fromkeys(_SLOTS, TRAINING_GRADIENT))

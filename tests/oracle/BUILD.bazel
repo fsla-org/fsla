@@ -362,6 +362,7 @@ filegroup(
     name = "layer_training",
     srcs = [
         "layer_training.py",
+        "//hardware/kernels/prefill_backward/tests:oracle_pair",
         ":backward_inputs",
         ":backward_reference.py",
         ":producer.py",
@@ -380,7 +381,7 @@ filegroup(
         "//measure:subjects.py",
         "//measure/cells:layer",
     ],
-    visibility = ["//measure/tests:__pkg__"],
+    visibility = ["//measure/tests:__pkg__", "//tests/integration:__pkg__"],
 )
 
 dir_device_test(
@@ -408,15 +409,7 @@ kernel_oracle(
     name = "oracle_training",
     visibility = ["//:__subpackages__"],
     pair = "tests.oracle.layer_training:training",
-    arms = [
-        arm(
-            cell,
-            owed = "Layer autograd requires complete attention and producer backward coverage",
-            raises = "KernelNotBuilt: .*descriptor owed to .*intra_backward",
-            timeout_s = 180,
-        )
-        for cell in BACKWARD_ORACLE
-    ],
+    arms = [arm(cell, timeout_s = 180) for cell in BACKWARD_ORACLE],
     data = [":layer_training"],
 )
 

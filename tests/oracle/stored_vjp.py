@@ -58,7 +58,13 @@ def gradient_from_stored(layout: RouterLayout, reads, writes, read_cotangents, w
     return d_logits, covered
 
 
-def saved_vjp(made: Produced, routing: Routing, dx_read, dx_write) -> torch.Tensor:
+def fp32_gamma(steps: int, unit: float = 2.0 ** -24) -> float:
+    """Bound a product of rounded operations along a path of the reduction."""
+    error = steps * unit
+    return error / (1 - error)
+
+
+def saved_vjp(made: Produced, routing: Routing, dx_read, dx_write, *, with_error=False, input_error=None):
     """Return [B,T,H,columns] logit cotangents, including gain columns, in packed projection order.
 
     The two inputs are cotangents on weighted floating levels [B,T,H·G or H,width].
@@ -69,6 +75,7 @@ def saved_vjp(made: Produced, routing: Routing, dx_read, dx_write) -> torch.Tens
     routes, layout = made.routes, routing.layout()
     B, T, H, G = routes.batch, routes.tokens, routes.write_heads, layout.read_terms
     out = torch.zeros((B, T, H, routing.columns()), dtype=torch.float64, device=routes.device)
+    error = torch.zeros_like(out) if with_error else None
     read_lo, write_lo = made.lo
     for i, sides, span, activation in _solves(layout):
         owner, width = sides[0], layout.widths[i]
@@ -84,19 +91,61 @@ def saved_vjp(made: Produced, routing: Routing, dx_read, dx_write) -> torch.Tens
             maximum = routes.write[i].scale if plain == 0 else routes.read[i].scale[:, plain - 1::G]
         units = hi[:, :, :T, :width].double() + lo[:, :, :T, :width].view(torch.int8).double() / 254
         p = (units * maximum.double().unsqueeze(-1) / 255).transpose(1, 2)
-        dp = torch.zeros_like(p)
-        for side in sides:
-            da = (dx_write[i] if side == 0 else dx_read[i][:, :, side - 1::G])[..., :width].double()
-            slot = layout.gain_offsets[side] if i == 0 else None
-            if slot is None:
-                dp += da
-            else:
-                gain = made.gain[:, :, slot].transpose(1, 2).double()
-                dp += da * gain.unsqueeze(-1)
-                out[..., layout.packed_router_width + slot] = (da * p).sum(-1) * -torch.expm1(-gain)
         support = None
         if isinstance(activation, EntmaxActivation):
             row = G if owner == 0 else owner - 1
             support = made.masks.bits(row, i, T)[..., :width]
+        sparsemax = isinstance(activation, EntmaxActivation) and activation.alpha == 2
+        active = support if sparsemax else (p != 0 if support is None else (p != 0) & support)
+        dp = torch.zeros_like(p)
+        uses = torch.zeros_like(p) if with_error else None
+        incoming = torch.zeros_like(p) if input_error is not None else None
+        tree = (width - 1).bit_length()
+        for side in sides:
+            raw = (dx_write[i] if side == 0 else dx_read[i][:, :, side - 1::G])[..., :width].double()
+            da = torch.where(active, raw, 0.0)
+            slot = layout.gain_offsets[side] if i == 0 else None
+            gain = 1 if slot is None else made.gain[:, :, slot].transpose(1, 2).double().unsqueeze(-1)
+            use = da * gain
+            dp += use
+            if with_error:
+                uses += use.abs()
+                if input_error is not None:
+                    dr, dw = input_error
+                    delta = (dw[i] if side == 0 else dr[i][:, :, side - 1::G])[..., :width]
+                    delta = torch.where(active, delta, 0.0)
+                    incoming += delta * gain
+            if slot is not None:
+                column = layout.packed_router_width + slot
+                derivative = -torch.expm1(-gain.squeeze(-1))
+                products = da * p
+                out[..., column] = products.sum(-1) * derivative
+                if with_error:
+                    # Five roundoffs for coefficient expansion, one product, the dot tree,
+                    # up to three unit roundoffs for expm1f, and the final multiply.
+                    carry = (delta * p).sum(-1) if input_error is not None else 0
+                    error[..., column] = (carry + fp32_gamma(10 + tree) * (products.abs().sum(-1) + carry)) * derivative
         out[..., span] = activation_vjp(p, dp, activation, support=support)
-    return out
+        if with_error:
+            # For expansion, bound the two coefficient constants, FMA and two scales.
+            # The sqrt's relative bound is 2^-23 and the square root halves
+            # the propagated relative expansion error. Charge five for either path.
+            coefficient = 0 if sparsemax else 5
+            weight = (active.double() if sparsemax else
+                      torch.where(active, p.sqrt(), 0.0) if support is not None else p)
+            total = weight.sum(-1, keepdim=True)
+            dot = (weight * uses).sum(-1, keepdim=True)
+            steps = len(sides) + coefficient + 1 + tree
+            if support is not None:
+                # Propagate through the independently rounded denominator,
+                # reciprocal and multiply used in the weighted mean.
+                dot = dot / torch.where(total > 0, total, 1.0)
+                steps += coefficient + tree + 2
+            upstream = 0
+            if incoming is not None:
+                mean = (weight * incoming).sum(-1, keepdim=True)
+                if support is not None:
+                    mean = mean / torch.where(total > 0, total, 1.0)
+                upstream = incoming + mean
+            error[..., span] = weight * (upstream + fp32_gamma(steps + coefficient + 3) * (uses + dot + upstream))
+    return (out, error) if with_error else out

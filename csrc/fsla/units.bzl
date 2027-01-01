@@ -4,7 +4,6 @@ selection that every kernel's host side calls. The library links them. `tests/in
 
 RUNTIME_UNITS = [
     "src/common/arch_runtime.cu",
-    "src/common/plan/backward.cu",
     "src/common/plan/environment.cu",
     "src/common/select.cu",
 ]
@@ -19,13 +18,14 @@ HAND_UNITS = [
     "src/carry_plan/dispatch.cu",
     "src/common/arch_runtime.cu",
     "src/common/build_stamp.cu",
-    "src/common/plan/backward.cu",
     "src/common/plan/environment.cu",
     "src/common/select.cu",
     "src/decode/decode.cu",
     "src/intra/intra.cu",
+    "src/intra_backward/intra_backward.cu",
     "src/produce_decode/produce_decode.cu",
     "src/produce_prefill/produce_prefill.cu",
+    "src/produce_prefill_backward/produce_prefill_backward.cu",
     "src/readout/readout.cu",
     "src/readout_backward/readout_backward.cu",
 ]

@@ -12,13 +12,9 @@
 #include "plan/intra_layout.h"
 #include "plan/prefill/facts.h"
 #include "plan/rules.h"
+#include "plan/token_rows.h"
 
 namespace fsla::plan {
-
-//: Carry and intra address term rows. Readout addresses the subset of writer rows.
-constexpr bool token_rows_fit(std::int64_t planes, std::int64_t tokens) {
-  return tokens > 0 && planes > 0 && planes <= INT32_MAX / tokens;
-}
 
 struct CarryArm {
   int levels, share, window, stamp;
@@ -37,8 +33,7 @@ using CarryReach = Reach<CarryArm, CarryLayout::kMaxLevels * 2 * kStampLevels>;
 //: A window is four pages of one token mask word per lane. It is common to all arms of one prefill.
 template <class R, class Launch, class Facts>
 constexpr int carry_window(const Facts& d) {
-  using L = CarryLayout;
-  constexpr int window = 4 * L::kPage;
+  constexpr int window = CarryBlock::kWindow;
   const auto fits = all(ge(R::smem_per_cta_optin(d), CarryBlock::kRequiredBytes),
                         ge(R::max_threads_per_sm(d), Launch::kWarps * 32),
                         ge(R::regs_per_sm(d), Launch::kWarps * 32 * Launch::kRegisters));

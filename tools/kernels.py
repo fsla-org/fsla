@@ -90,9 +90,9 @@ def runtime_units(src: Path = SRC) -> list[Path]:
 
 def arm_headers(src: Path = SRC) -> list[Path]:
     """The arm headers of the kernels' implementations with per-arm units (`<kernel>/<family>/<kernel>_arm.cuh`, the
-    `arm_header` its `kernel_arms` names): each generated unit is its header under a selection guard, so the header stands for
-    the implementation's units in a closure."""
-    return sorted(p for p in src.glob("*/*/*_arm.cuh") if p.name == f"{p.parent.parent.name}_arm.cuh")
+    `arm_header` its `kernel_arms` names): each generated unit is its header under a selection guard. A component
+    can name its own header `<kernel>_<component>_arm.cuh` in the same directory."""
+    return sorted(p for p in src.glob("*/*/*_arm.cuh") if p.name.startswith(f"{p.parent.parent.name}_"))
 
 
 def units() -> list[Path]:

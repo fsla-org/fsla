@@ -9,6 +9,8 @@ filegroup(
     name = "oracle_pair",
     srcs = [
         "oracle_pair.py",
+        "//csrc/fsla/src/carry_backward_read/tests:oracle_pair",
+        "//csrc/fsla/src/carry_backward_write/tests:oracle_pair",
         "//fsla/ops:constants",
         "//fsla/ops:prefill",
         "//fsla/ops:prefill_backward",
@@ -24,15 +26,7 @@ kernel_oracle(
     name = "oracle",
     visibility = ["//:__subpackages__"],
     pair = "hardware.kernels.prefill_backward.tests.oracle_pair:composed",
-    arms = [
-        arm(
-            cell,
-            owed = "The composed training operation requires all its numerical entries",
-            raises = "KernelNotBuilt: .*descriptor owed to .*intra_backward",
-            timeout_s = 180,
-        )
-        for cell in BACKWARD_ORACLE
-    ],
+    arms = [arm(cell, timeout_s = 180) for cell in BACKWARD_ORACLE],
     data = [":oracle_pair"],
 )
 

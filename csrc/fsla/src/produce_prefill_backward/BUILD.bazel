@@ -1,22 +1,24 @@
-"""Prepared backward entry. Timing refuses until its descriptor is served."""
+"""Production projection pullback and its numerical comparisons."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
-load("//bazel:measurements.bzl", "kernel_time")
+load("//bazel:measurements.bzl", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
-load("//csrc/fsla:src.bzl", "header_selfcheck")
+load("//bazel:checks.bzl", "allow", "kernel_checks")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
+load("//csrc/fsla/src/produce_prefill_backward/blackwell:arms.bzl", "PRODUCE_PREFILL_BACKWARD_AUX")
 load("//measure:backward.bzl", "BACKWARD_CLIMB", "BACKWARD_ORACLE", "BACKWARD_TIMING")
 
 package(default_visibility = ["//:__subpackages__"])
 
 filegroup(
     name = "sources",
-    srcs = ["api.cuh"],
+    srcs = ["api.cuh", "panel.h", "produce_prefill_backward.cu", "workspace_plan.h"],
 )
 
 filegroup(
     name = "headers",
-    srcs = ["api.cuh"],
+    srcs = ["api.cuh", "panel.h", "workspace_plan.h"],
 )
 
 filegroup(
@@ -30,31 +32,138 @@ header_selfcheck(
     headers = ["api.cuh"],
 )
 
+exports_files(["produce_prefill_backward.cu"])
+
+cuda_src_units(
+    name = "units",
+    srcs = ["produce_prefill_backward.cu"],
+)
+
+kernel_checks(
+    name = "check",
+    kernel = "produce_prefill_backward",
+    sources = [":sources", "//csrc/fsla/src/produce_prefill_backward/blackwell:sources"],
+    units = [":units"] + ["//csrc/fsla:%s_arm_set" % family for family in PRODUCE_PREFILL_BACKWARD_AUX],
+    allow = [
+        allow("expansion_slow_call", 2, "The compiler's TMEM deallocation traps are on CTA exit error paths", kernel = "blackwell::(hidden|weight)_kernel<"),
+        allow("expansion_wide_integer", 1, "The hidden-gradient parent pitch and the weight partial-plane offset can exceed 32 bits", kernel = "blackwell::(hidden|weight)_kernel<"),
+    ],
+)
+
 kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
     arm = "kernel_produce_prefill_backward",
     cells = BACKWARD_TIMING,
     climb_cells = BACKWARD_CLIMB,
+    requires = [":check.passed"],
 )
 
 kernel_oracle(
     name = "oracle",
     visibility = ["//:__subpackages__"],
     pair = "csrc.fsla.src.produce_prefill_backward.tests.oracle_pair:produce_prefill_backward",
-    arms = [
-        arm(
-            cell,
-            owed = "produce_prefill_backward has no numerical arm yet",
-            raises = "KernelNotBuilt: .*descriptor owed to .*produce_prefill_backward",
-            timeout_s = 120,
-        )
-        for cell in BACKWARD_ORACLE
-    ],
+    arms = [arm(cell, timeout_s = 120) for cell in BACKWARD_ORACLE],
     data = ["//csrc/fsla/src/produce_prefill_backward/tests:oracle_pair"],
+)
+
+kernel_sanitize(
+    name = "sanitize",
+    tests = ["csrc/fsla/src/produce_prefill_backward/tests/test_production.py::test_projection_graph"],
+    timeout = "moderate",
 )
 
 tree_part(
     name = "tracked",
     files = TRACKED[package_name()],
+)
+
+kernel_obligations(
+    kernel = "produce_prefill_backward_kernel",
+    oracle = "csrc/fsla/src/produce_prefill_backward/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/produce_prefill_backward:sanitize",
+    phases = {"owed": "The producer backward pipeline has no stamped arm"},
+    manifest = "//csrc/fsla/src/produce_prefill_backward:check",
+    time = "//csrc/fsla/src/produce_prefill_backward:time",
+    stored = "@fsla//csrc/fsla/src/produce_prefill_backward:time",
+    floor = {"owed": "Measure the combined production schedule against its floor"},
+    unit = "csrc/fsla/src/produce_prefill_backward/tests/test_activation_device.py",
+    integration = {"owed": "Full layer training requires the intra backward implementation"},
+    first_run = "unit",
+    layout = "csrc/fsla/src/produce_prefill_backward/tests/test_panel.py::test_workspace_round_trip",
+)
+
+kernel_obligations(
+    kernel = "bias_kernel",
+    oracle = "csrc/fsla/src/produce_prefill_backward/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/produce_prefill_backward:sanitize",
+    phases = {"owed": "The producer backward pipeline has no stamped arm"},
+    manifest = "//csrc/fsla/src/produce_prefill_backward:check",
+    time = "//csrc/fsla/src/produce_prefill_backward:time",
+    stored = "@fsla//csrc/fsla/src/produce_prefill_backward:time",
+    floor = {"owed": "Measure the combined production schedule against its floor"},
+    unit = "csrc/fsla/src/produce_prefill_backward/tests/test_activation_device.py",
+    integration = {"owed": "Full layer training requires the intra backward implementation"},
+    first_run = "unit",
+    layout = "csrc/fsla/src/produce_prefill_backward/tests/test_panel.py::test_workspace_round_trip",
+)
+
+kernel_obligations(
+    kernel = "hidden_kernel",
+    oracle = "csrc/fsla/src/produce_prefill_backward/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/produce_prefill_backward:sanitize",
+    phases = {"owed": "The producer backward pipeline has no stamped arm"},
+    manifest = "//csrc/fsla/src/produce_prefill_backward:check",
+    time = "//csrc/fsla/src/produce_prefill_backward:time",
+    stored = "@fsla//csrc/fsla/src/produce_prefill_backward:time",
+    floor = {"owed": "Measure the combined production schedule against its floor"},
+    unit = "csrc/fsla/src/produce_prefill_backward/tests/test_hidden_device.py",
+    integration = {"owed": "Full layer training requires the intra backward implementation"},
+    first_run = "unit",
+    layout = "csrc/fsla/src/produce_prefill_backward/tests/test_panel.py::test_workspace_round_trip",
+)
+
+kernel_obligations(
+    kernel = "pack_kernel",
+    oracle = "csrc/fsla/src/produce_prefill_backward/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/produce_prefill_backward:sanitize",
+    phases = {"owed": "The producer backward pipeline has no stamped arm"},
+    manifest = "//csrc/fsla/src/produce_prefill_backward:check",
+    time = "//csrc/fsla/src/produce_prefill_backward:time",
+    stored = "@fsla//csrc/fsla/src/produce_prefill_backward:time",
+    floor = {"owed": "Measure the combined production schedule against its floor"},
+    unit = "csrc/fsla/src/produce_prefill_backward/tests/test_production.py",
+    integration = {"owed": "Full layer training requires the intra backward implementation"},
+    first_run = "unit",
+    layout = "csrc/fsla/src/produce_prefill_backward/tests/test_panel.py::test_workspace_round_trip",
+)
+
+kernel_obligations(
+    kernel = "weight_kernel",
+    oracle = "csrc/fsla/src/produce_prefill_backward/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/produce_prefill_backward:sanitize",
+    phases = {"owed": "The producer backward pipeline has no stamped arm"},
+    manifest = "//csrc/fsla/src/produce_prefill_backward:check",
+    time = "//csrc/fsla/src/produce_prefill_backward:time",
+    stored = "@fsla//csrc/fsla/src/produce_prefill_backward:time",
+    floor = {"owed": "Measure the combined production schedule against its floor"},
+    unit = "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py",
+    integration = {"owed": "Full layer training requires the intra backward implementation"},
+    first_run = "unit",
+    layout = "csrc/fsla/src/produce_prefill_backward/tests/test_panel.py::test_workspace_round_trip",
+)
+
+kernel_obligations(
+    kernel = "weight_finish",
+    oracle = "csrc/fsla/src/produce_prefill_backward/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/produce_prefill_backward:sanitize",
+    phases = {"owed": "The producer backward pipeline has no stamped arm"},
+    manifest = "//csrc/fsla/src/produce_prefill_backward:check",
+    time = "//csrc/fsla/src/produce_prefill_backward:time",
+    stored = "@fsla//csrc/fsla/src/produce_prefill_backward:time",
+    floor = {"owed": "Measure the combined production schedule against its floor"},
+    unit = "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py",
+    integration = {"owed": "Full layer training requires the intra backward implementation"},
+    first_run = "unit",
+    layout = "csrc/fsla/src/produce_prefill_backward/tests/test_panel.py::test_workspace_round_trip",
 )

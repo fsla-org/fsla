@@ -186,7 +186,9 @@ cpu_test(
 device_test(
     name = "test_training_layer",
     file = "test_training_layer",
+    timeout = "moderate",
     data = [
+        "//tests/oracle:layer_training",
         "//fsla/execution:prefill",
         "//measure:training.py",
         "//measure:backward",

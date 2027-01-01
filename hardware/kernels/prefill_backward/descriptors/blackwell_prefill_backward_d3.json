@@ -5,8 +5,5 @@
     "device/blackwell_sm100a",
     "call",
     "depth3"
-  ],
-  "owed": [
-    "intra_backward"
   ]
 }

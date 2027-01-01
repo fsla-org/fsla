@@ -53,7 +53,6 @@ REGISTRATION_TU = REPO / "csrc" / "fsla" / "fsla_api.cpp"
 
 #: The device translation units an entry's definition may live in.
 DEVICE_TUS = tuple(sorted(SRC.glob("*/*.cu")))
-OWED_BINDINGS = SRC / "common" / "plan" / "backward.cu"
 
 #: THE ENTRIES THAT ISSUE NO LAUNCH OF THEIR OWN, each with the reason it issues none.
 #: Named rather than pattern-matched: "it looked like a query" is how an entry that
@@ -77,8 +76,12 @@ _LAUNCHLESS = {
     "fsla_readout_backward_arms": "returns the compiled readout backward arm keys on the host",
     "readout_backward_bytes": "validates the descriptor and reports zero scratch on the host",
     "fsla_readout_arms": "returns the compiled readout arm keys on the host, no device work",
+    "fsla_intra_backward_arms": "returns the compiled intra backward arm keys on the host",
+    "intra_backward_bytes": "validates the descriptor and reports zero scratch on the host",
     "fsla_intra_arms": "returns the compiled intra arm keys on the host, no device work",
     "fsla_produce_decode_arms": "returns the compiled decode producer arm keys on the host, no device work",
+    "fsla_produce_prefill_backward_arms": "returns the compiled producer backward activation keys on the host",
+    "produce_prefill_backward_bytes": "validates the producer descriptor and sizes op-owned workspace on the host",
     "fsla_produce_prefill_arms": "returns the compiled prefill producer arm keys on the host, no device work",
     "fsla_prefill_window": "the prefill matcher on the admitted card (common/plan/prefill_arms.h), no device work",
     "carry_plan_bytes": "a host derivation over the call's shape and the device's window (the planning launch's workspace "
@@ -179,7 +182,7 @@ def test_every_launching_entry_passes_the_gate_first(name: str, entry: str):
     """
     namespace, _, entry = entry.rpartition("::")
     match = None
-    for path in (*DEVICE_TUS, REGISTRATION_TU, OWED_BINDINGS):
+    for path in (*DEVICE_TUS, REGISTRATION_TU):
         # Several families register a function called run.
         text = path.read_text()
         if namespace:
@@ -194,14 +197,6 @@ def test_every_launching_entry_passes_the_gate_first(name: str, entry: str):
     assert match, (
         f"cannot find the definition of {entry}; it is registered as an operator, so it is "
         f"a named function in a device translation unit or in {REGISTRATION_TU.name}")
-    if path == OWED_BINDINGS:
-        # The whole body must be a single call to the matching descriptor refusal.
-        # Once a real entry replaces its stub it must pass the ordinary launch guard.
-        serving = name.removesuffix("_bytes")
-        kernel = "produce_prefill_backward" if serving == "produce_prefill_backward" else "prefill_backward"
-        body = " ".join(match.group(1).split())
-        assert body == f'plan::match_owed<plan::{kernel}::Kernel>(descriptor, "{serving}");'
-        return
     first, guard = [line.strip() for line in match.group(1).splitlines() if line.strip()][:2]
     assert guard == "const DeviceGuard guard(device);", f"{name} must select the admitted device"
     assert "current_stream(device)" in match.group(1), f"{name} must use the admitted device stream"

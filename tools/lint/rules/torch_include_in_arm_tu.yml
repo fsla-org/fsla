@@ -15,10 +15,12 @@ files:
   - "csrc/fsla/src/carry_plan/**"
   - "csrc/fsla/src/decode/**"
   - "csrc/fsla/src/intra/**"
+  - "csrc/fsla/src/intra_backward/**"
   - "csrc/fsla/src/readout/**"
   - "csrc/fsla/src/readout_backward/**"
   - "csrc/fsla/src/produce_decode/**"
   - "csrc/fsla/src/produce_prefill/**"
+  - "csrc/fsla/src/produce_prefill_backward/**"
   - "tools/lint/fixtures/**"
 rule:
   kind: preproc_include

@@ -236,7 +236,7 @@ def bind_carry_backward_write(made, dn, dd, d_write, d_values, adjoint, *, order
 
 def bind_intra_backward(made, dy, r, dd, d_read, d_write, d_values, *, order, logical_tokens,
                         segmented=False, allocation=None) -> Callable:
-    """Add diagonal-inclusive within-window contributions to the carry destinations."""
+    """Add causal within-window gradients to the existing read, write and value planes."""
     desc = _attention(made, dy, dd, order, logical_tokens, "intra_backward", segmented)
     _check(r, dd.shape, torch.float32, dd.device, "r")
     _check(d_values, made.values.shape, torch.float32, dd.device, "d_values")

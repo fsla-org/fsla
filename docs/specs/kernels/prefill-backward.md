@@ -227,6 +227,14 @@ A fused inactive digit has zero activation derivative. Apply the structural bit 
 even if a tile overfetches. A caller-supplied forward mask gives no such guarantee for arbitrary
 floating-input derivatives. A zero stored digit may have a nonzero derivative.
 
+The producer writes one BF16 logit cotangent per projected column. The bias reduction
+uses the FP32 cotangent before that write. Both projection pullbacks use a single BF16
+conversion of the FP32 value cotangent and accumulate into FP32. When both can reuse a
+packed value panel, the producer may materialize it once in its own scratch. The minimum
+uses one 64-token panel for activation and no split partials. An allowance can fund
+balanced larger panels, shared value packing, and independent route and value splits.
+Panels reuse the same scratch in launch-stream order after the bias and weight finishes.
+
 ## Why
 
 One enclosing node preserves gradients across private mutations. Two scans avoid storing every

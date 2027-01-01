@@ -125,10 +125,12 @@ def carry_backward_reference(read_levels, write_levels, v, widths, window,
 
 
 def intra_backward_reference(read_levels, write_levels, v, widths, window,
-                             d_num, d_den):
+                             d_num, d_den, *, with_magnitudes=False, mass_magnitude=None,
+                             numerator_magnitude=None):
     """The WITHIN-WINDOW half of every gradient -- what the intra backward computes.
 
     Returns ``(d_read, d_write, d_v)``; the within-window term touches no state.
+    Optionally collect absolute terms and pre-cancellation dot products in the same sweep.
     """
     Bn, T, H, d_v = v.shape
     D = len(widths)
@@ -139,6 +141,11 @@ def intra_backward_reference(read_levels, write_levels, v, widths, window,
     d_write = [torch.zeros(Bn, T, H, w, device=dev, dtype=torch.float64) for w in widths]
     d_value = torch.zeros(Bn, T, H, d_v, device=dev, dtype=torch.float64)
 
+    if with_magnitudes:
+        read_mag, read_dot = ([torch.zeros_like(x) for x in d_read] for _ in range(2))
+        write_mag, write_dot = ([torch.zeros_like(x) for x in d_write] for _ in range(2))
+        value_mag = torch.zeros_like(d_value)
+
     for t0 in range(0, T, window):
         sl = slice(t0, min(t0 + window, T))
         n = sl.stop - sl.start
@@ -146,16 +153,32 @@ def intra_backward_reference(read_levels, write_levels, v, widths, window,
         gd = (torch.einsum("brhv,bchv->bhrc", d_num[:, sl].double(), v[:, sl].double())
               + d_den[:, sl].double().permute(0, 2, 1)[..., None])
         dA = gd * mask
+        if with_magnitudes:
+            dn_abs = d_num[:, sl].double().abs() if numerator_magnitude is None else numerator_magnitude[:, sl]
+            dot = torch.einsum("brhv,bchv->bhrc", dn_abs, v[:, sl].double().abs()) * mask
+            if mass_magnitude is not None:
+                dot += mass_magnitude[:, sl].permute(0, 2, 1)[..., None] * mask
         write = tuple(w[:, sl].double() for w in write_levels)
         for g in range(G):
             read = tuple(r[:, sl, g::G].double() for r in read_levels)
             grams = [torch.einsum("brhe,bche->bhrc", read[l], write[l]) for l in range(D)]
             A = math.prod(grams) * mask
             d_value[:, sl] += torch.einsum("bhrc,brhv->bchv", A, d_num[:, sl].double())
+            if with_magnitudes:
+                value_mag[:, sl] += torch.einsum("bhrc,brhv->bchv", A.abs(), dn_abs)
             for l in range(D):
                 # Omit the differentiated Gram even when its value is zero.
-                dG = dA * math.prod(grams[:l] + grams[l + 1:])
+                other = math.prod(grams[:l] + grams[l + 1:])
+                dG = dA * other
                 d_read[l][:, sl, g::G] = torch.einsum("bhrc,bche->brhe", dG, write[l])
                 d_write[l][:, sl] += torch.einsum("bhrc,brhe->bche", dG, read[l])
 
-    return tuple(d_read), tuple(d_write), d_value
+                if with_magnitudes:
+                    for size, dr, dw in ((dG.abs(), read_mag, write_mag), (dot * abs(other), read_dot, write_dot)):
+                        dr[l][:, sl, g::G] = torch.einsum("bhrc,bche->brhe", size, write[l].abs())
+                        dw[l][:, sl] += torch.einsum("bhrc,brhe->bche", size, read[l].abs())
+
+    result = tuple(d_read), tuple(d_write), d_value
+    if with_magnitudes:
+        return result, (read_mag, write_mag, value_mag), (read_dot, write_dot)
+    return result

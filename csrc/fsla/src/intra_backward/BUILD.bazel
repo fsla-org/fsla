@@ -1,33 +1,68 @@
-"""Prepared backward entry. Timing refuses until its descriptor is served."""
+"""Blackwell intra backward arms and oracle declarations."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
-load("//bazel:measurements.bzl", "kernel_time")
+load("//bazel:checks.bzl", "allow", "kernel_checks")
+load("//bazel:floor.bzl", "kernel_floor")
+load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
-load("//csrc/fsla:src.bzl", "header_selfcheck")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 load("//measure:backward.bzl", "BACKWARD_CLIMB", "BACKWARD_ORACLE", "BACKWARD_TIMING")
 
 package(default_visibility = ["//:__subpackages__"])
 
+exports_files(glob(["*.cuh", "*.cu"]), visibility = ["//:__subpackages__"])
+
+#: Sources used for the kernel inventory and inspection.
 filegroup(
     name = "sources",
-    srcs = ["api.cuh"],
+    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
 )
 
+#: Headers exposed to translation units through the shared include root.
 filegroup(
     name = "headers",
-    srcs = ["api.cuh"],
+    srcs = glob(["*.h", "*.cuh"], allow_empty = True),
 )
 
+#: Only CUDA headers take the double-include check.
 filegroup(
     name = "cuh",
-    srcs = ["api.cuh"],
+    srcs = glob(["*.cuh"]),
 )
 
+#: Compile each CUDA header independently.
 header_selfcheck(
     name = "header_selfcheck",
     directory = package_name().removeprefix("csrc/fsla/src/"),
-    headers = ["api.cuh"],
+    headers = glob(["*.cuh"]),
+)
+
+#: The host dispatch unit selects from the generated arms.
+cuda_src_units(
+    name = "units",
+    srcs = ["intra_backward.cu"],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
+
+kernel_checks(
+    name = "check",
+    kernel = "intra_backward",
+    allow = [
+        allow(
+            "tensor_load_in_trip",
+            1,
+            "After issuer completion each retirement trip has a single x16 TMEM read. It must scale and redistribute that entire fragment through the private warp tile before reusing the tile. The x8 channel tail is outside the loop.",
+        ),
+        allow("expansion_slow_call", 2, "the compiler emits two TMEM deallocation guardrail traps on the exit error path"),
+    ],
+    sources = [":sources", "//csrc/fsla/src/intra_backward/blackwell:sources"],
+    units = [":units"],
 )
 
 kernel_time(
@@ -36,6 +71,7 @@ kernel_time(
     arm = "kernel_intra_backward",
     cells = BACKWARD_TIMING,
     climb_cells = BACKWARD_CLIMB,
+    requires = [":check.passed"],
 )
 
 kernel_oracle(
@@ -45,8 +81,6 @@ kernel_oracle(
     arms = [
         arm(
             cell,
-            owed = "intra_backward has no numerical arm yet",
-            raises = "KernelNotBuilt: .*descriptor owed to .*intra_backward",
             timeout_s = 120,
         )
         for cell in BACKWARD_ORACLE
@@ -54,7 +88,39 @@ kernel_oracle(
     data = ["//csrc/fsla/src/intra_backward/tests:oracle_pair"],
 )
 
-tree_part(
-    name = "tracked",
-    files = TRACKED[package_name()],
+kernel_inspect(
+    name = "inspect",
+    visibility = ["//:__subpackages__"],
+    arm = "kernel_intra_backward",
+    cells = BACKWARD_TIMING,
+    package = package_name(),
+)
+
+kernel_sanitize(
+    name = "sanitize",
+    tests = ["csrc/fsla/src/intra_backward/tests/test_intra_backward_supply.py::test_short_masked_tail"],
+    timeout = "moderate",
+    #: Both directions initialize routing, operand, tensor, swap and completion barriers.
+    tool_options = {"synccheck": ["--num-cuda-barriers", "512"]},
+)
+
+kernel_floor(
+    name = "floor",
+    visibility = ["//:__subpackages__"],
+    cells = BACKWARD_TIMING,
+)
+
+kernel_obligations(
+    kernel = "intra_backward_kernel",
+    oracle = "csrc/fsla/src/intra_backward/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/intra_backward:sanitize",
+    phases = {"owed": "the intra pullback has no stamped arm"},
+    manifest = "//csrc/fsla/src/intra_backward:check",
+    time = "//csrc/fsla/src/intra_backward:time",
+    stored = "@fsla//csrc/fsla/src/intra_backward:time",
+    floor = "//csrc/fsla/src/intra_backward:floor",
+    unit = "csrc/fsla/src/intra_backward/tests/test_intra_backward_supply.py",
+    integration = "tests/integration/test_training_layer.py::test_retained_pullback_uses_only_requested_edges",
+    first_run = "unit",
+    layout = "csrc/fsla/src/intra_backward/tests/test_intra_backward_layout.py::test_round_trip_and_owner_layout",
 )

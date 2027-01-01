@@ -1,5 +1,6 @@
 """Focused tests for the routing declaration types: the topology, the tied marker and the packed router layout."""
 
+import json
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -158,3 +159,18 @@ def test_a_wide_level_is_bounded_without_limiting_total_capacity():
 def test_production_routing_width_limit_rejects_at_the_level():
     with pytest.raises(ValueError, match="<= 256"):
         Topology((257,))
+
+
+def test_routing_json_round_trip():
+    routing = Routing((7, 16), RoutingTerm((softmax(), entmax(1.5))),
+                      (RoutingTerm((tied(), entmax(2)), gain=False), RoutingTerm((softmax(), tied()))),
+                      gain_bias_init=4.0, bias=True)
+    payload = json.loads(json.dumps(routing.to_dict()))
+    assert payload["read"][0]["levels"][0] == {"type": "tied"}
+    assert payload["write"]["gain"] is True
+    assert Routing.from_dict(payload) == routing
+    del payload["write"]["gain"]
+    assert Routing.from_dict(payload) == routing
+    payload["read"][0]["levels"][0] = {"type": "FSLA"}
+    with pytest.raises(ValueError, match="routing level"):
+        Routing.from_dict(payload)

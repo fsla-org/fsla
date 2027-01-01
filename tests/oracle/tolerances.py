@@ -35,7 +35,7 @@ measured under it on an H100, 2026-11-29 (see `DECODE_STATE`): worst 0.436 of it
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 from fsla_devtools.compare import Cell, Clause, Rule
@@ -267,6 +267,47 @@ READOUT_SEEDS = Rule("readout seeds", clauses=(), derive=_seed_allowance)
 
 
 @dataclass(frozen=True, kw_only=True)
+class IntraGradientCell(Cell):
+    """Operand magnitudes and the reduction lengths for one routing or value plane."""
+
+    dot: torch.Tensor | None
+    channels: int
+    depth: int
+    terms: int
+    tokens: int
+    write: bool
+
+
+def _derive_intra_gradient(reference, cell):
+    """Bound signed contractions against operand magnitudes in the normal range.
+
+    High digits divided by 64 have exact Grams (256 * 255² < 2²⁴). Each of
+    two scale products costs at most 3D-1 roundings for 64/255, application and
+    combination. Allow D products of Grams and coefficients, the derivative FMA
+    or reciprocal multiply, final scaling and addition into a zero plane. The
+    value sum adds G-1 terms before the one BF16 pack. As in the forward rule,
+    charge a full FP32 ulp per 16-element dot step, two steps per opposite panel, including
+    all G terms for dWrite. The dy dot rounds before the FMA, so its absolute
+    products propagate separately even where the signed derivative cancels.
+    """
+    assert cell.magnitudes is not None
+    u = 2.0 ** -24
+    steps = 2 * ((cell.tokens + 31) // 32) * (cell.terms if cell.write else 1)
+    scalar = 2 * (3 * cell.depth - 1) + cell.depth + 3
+    if cell.dot is None:
+        scalar += cell.terms - 1
+    gain = (1 + U_BF16) * (1 + u) ** scalar * (1 + 2 * u) ** steps
+    bound = (gain - 1) * cell.magnitudes
+    if cell.dot is not None:
+        dot_error = (1 + 2 * u) ** ((cell.channels + 15) // 16) - 1
+        bound = bound + gain * dot_error * cell.dot
+    return (Clause(atol=bound),)
+
+
+INTRA_GRADIENT = Rule("intra gradient", clauses=(), derive=_derive_intra_gradient)
+
+
+@dataclass(frozen=True, kw_only=True)
 class ScanCell(Cell):
     """The signed magnitude and longest rounding path to one scan output."""
 
@@ -338,6 +379,60 @@ CARRY_BACKWARD_VALUES = Rule("carry value gradient", (), lambda _, cell: _revers
 CARRY_ADJOINT = Rule("carry signed adjoint", (), lambda _, cell: _reverse_error(cell, "state"))
 
 
+@dataclass(frozen=True, kw_only=True)
+class AttentionGradientCell(Cell):
+    """Matching cross-window and within-window contributions to a single output."""
+
+    scan: ReverseCell
+    intra: IntraGradientCell
+    side: str
+    projection: int
+
+
+def attention_error(reference, cell):
+    """Both paths share readout seeds and one final FP32 gradient addition.
+
+    Use the larger readout allowance (24 FP32 steps) on absolute seed products
+    before cancellation, then propagate through each path's own rounding factor.
+    The intra dot magnitude here also includes the absolute mass-seed terms.
+    """
+    u = 2.0 ** -24
+    scan = cell.scan
+    if cell.side == "read":
+        carry = _scan_error(scan, gradient=True)
+    else:
+        carry = _reverse_error(scan, cell.side)[0].atol
+    local = _derive_intra_gradient(reference, cell.intra)[0].atol
+    absolute = cell.intra.dot if cell.intra.dot is not None else cell.intra.magnitudes
+    # The local rounding factor on absolute seed errors uses the same reduction lengths.
+    propagated = _derive_intra_gradient(reference, replace(cell.intra, magnitudes=absolute))[0].atol
+    factor = 1 / (1 - 24 * u)
+    if cell.projection:
+        # The layer first contracts its output gradient with the BF16 projection.
+        # Its signed result is rounded to BF16 before normalization.
+        factor *= (1 + U_BF16) / (1 - 2 * u * cell.projection)
+    upstream = (factor - 1) * (scan.magnitudes + carry + absolute + propagated)
+    error = carry + local + upstream
+    return error + u * (reference.abs() + error)
+
+
+def _training_error(reference, cell):
+    """The propagated error at the final FP32 accumulator, plus its destination conversion."""
+    error = cell.magnitudes
+    if cell.narrow:
+        error = error + bf16_rounding(reference.abs() + error)
+    return (Clause(atol=error),)
+
+
+@dataclass(frozen=True, kw_only=True)
+class TrainingCell(Cell):
+    narrow: bool
+
+
+ATTENTION_GRADIENT = Rule("attention gradient", (), lambda ref, cell: (Clause(atol=attention_error(ref, cell)),))
+TRAINING_GRADIENT = Rule("training output and gradients", (), _training_error)
+
+
 #: Backward interfaces with no approved arithmetic budget require exact equality for diagnostics.
 BACKWARD_DIAGNOSTIC = Rule("backward diagnostic", clauses=(Clause(atol=0.0),))
 
@@ -359,6 +454,9 @@ RULES = (
     PRODUCE_GAIN,
     INTRA_NUM,
     INTRA_DEN,
+    INTRA_GRADIENT,
+    ATTENTION_GRADIENT,
+    TRAINING_GRADIENT,
     PREFILL_READOUT,
     PREFILL_STATE,
     READOUT_MODEL,

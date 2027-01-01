@@ -430,3 +430,224 @@ fourth stamp nothing, so a row holds a tile of any length. A solver's wait is at
 the wait follows `warpline::after_wait()`. The three projector warps' arrivals are the release of a unit's sums, and a
 copy's landing is what a projector's wait for it ends on. The stamped arm's solver threads take 80 registers, the eight
 more holding the cursor beside a row.
+
+## Prefill activation and bias pullback
+
+The private activation fixture isolates the first part of the
+[producer pullback](../../specs/kernels/prefill-backward.md#support-and-precision).
+The fixture times activation and bias reduction independently. The production
+entry also runs the hidden and weight contractions for their requested edges.
+
+### Storage and panel sizing
+
+Let R be all packed columns per writer, including enabled gain columns. Let P be
+the number of requested route and gain bias columns per writer. For H writers,
+one physical tile contains 64 tokens from one sequence. Its BF16 gradient rows
+have a pitch of H times R rounded up to 16 columns. They are absent when neither
+the hidden nor the routing weight gradient is requested. Each tile also has H
+times P FP32 partials. A value-weight-only request uses neither region.
+
+The activation binding keeps all BF16 rows first and all bias partials after
+them in one private allocation. The row region, when present, is a multiple of
+128 bytes. The allocation needs 128-byte base alignment with rows, float
+alignment with partials alone and no alignment overhead when empty.
+
+`PanelLayout::select` chooses the minimum number of panels that fit the backing
+allowance after alignment. For T tiles, capacity limit L and N equal to the
+ceiling of T divided by L, it charges only C equal to the ceiling of T divided
+by N. Split the tiles into N contiguous ranges, the first T modulo N ranges
+one tile longer than the rest. Because C is at most L and N times C is at
+least T, using C in place of L gives the same N. `PanelLayout::recover` uses
+that identity to validate and reconstruct the schedule from the payload view.
+The production `WorkspacePlan` also prices the optional packed value panel and
+split reduction buffers. It validates the same byte-view round trip before
+launching. Tiles from consecutive sequences may share a panel. The physical token index
+of a plane resets at each batch boundary.
+
+### Activation workers
+
+`Program::add` assigns each distinct solve one output span and one launch group
+by aligned digit width. The write owns its tied reads. Each gained use owns its
+own trailing gain column. The maximum source can be an ungained tied reader or
+an independently saved maximum. Selecting it precedes filtering for gain-only
+requests. The host binds the first contributing gradient plane and writer
+stride. Subsequent uses of this solve can only be reads.
+
+One CTA takes a solve, a writer and a tile. Four warps divide each warp into
+subgroups of min(32, aligned width / 4) lanes. Each lane takes four consecutive
+digits at a time. The widest rows use two such vectors, 128 digits apart.
+With 16 digits each subgroup owns two tokens 32 apart. With 256 digits a
+subgroup occupies a warp and owns 16 tokens four apart. A lane loads each of
+its token support words once per 32 tokens. The vector loads require 16-byte
+alignment of gradient and mask rows. The four-byte digit and residual loads
+use the existing aligned producer planes.
+
+Reconstruct the ungained probability once, consuming the residual as signed.
+Mask the incoming cotangent before scaling. A supported sparsemax digit whose
+stored probability is zero still participates. Softmax and entmax 1.5 give
+that digit zero Jacobian weight. Reduce each gain dot as its use passes, then
+apply one Jacobian to the weighted sum of incoming uses. The local tree folds
+the far half of a lane's vector into its near half before XOR exchanges within
+the subgroup. Every lane participates through the last shuffle. Accumulate
+bias in FP32 before publishing BF16. A width-5 solve reads an aligned vector
+but writes only five logical columns. The final solve on the last writer
+alone clears the row pitch tail.
+
+### Bias exchange and lifetime
+
+Each group publishes bias partials once to its own shared rows. A routing
+store covers four consecutive words per lane. Eight lanes fill 32 consecutive
+banks. Gain side s maps to s XOR the group's starting lane in the warp.
+For a fixed store, groups use disjoint bank intervals. For a fixed read, XOR
+permutes the side indices. The same map reverses the permutation. The
+`disjoint_gains` check covers every group size and side, including side 16.
+
+A single CTA barrier orders all stores before the final column owners read
+these rows. No subsequent writer reuses the exchange. Only requested partials
+are written or consumed. After the last width launch, one thread per bias
+column reduces four interleaved FP32 sums over the panel's tiles. It adds the
+prior destination once. Caller-stream ordering protects panel reuse across
+launches and graph replays. No CTA barrier is used for a cross-launch lifetime.
+
+### Packed gradient stores
+
+Each worker retains the FP32 bias contribution before rounding the projection
+gradient. A lane holding one four-digit vector publishes aligned BF16 pairs
+inside that vector. The row pitch is a multiple of 16 elements. The writer
+and solve offsets determine whether the first digit has an even or odd
+element address. An even start permits two adjacent word stores. An odd
+start uses a leading halfword, a word for the middle two digits and a final
+halfword. Each store is limited to the logical span. A last unpaired digit
+uses its own halfword. No store crosses a solve or writer boundary.
+The resulting row retains the packed projection order and the existing pitch.
+
+For a two-vector lane, repeating pair selection and edge checks across both
+vectors costs more issue work. Each digit retires directly with its own
+predicate instead. Both choices use the same subgroup assignment, reduction
+order and FP32 bias exchange. The launch selects the worker from the aligned
+width alone.
+
+## Prefill hidden gradient
+
+The private hidden projection uses the same packed panel as activation.
+A CTA owns 128 physical rows by 128 hidden columns. One tensor accumulator
+holds the routing product followed by the value product. The final add
+uses the layer's FP32 destination. The token rows are dense. The batch
+stride can span a larger parent. A warp owns 32 adjacent physical rows,
+so it stays within one sequence even when a CTA crosses the boundary.
+Only logical token rows and live hidden columns receive the sum. Caller
+stream order serializes writes by successive writer blocks.
+
+### Supply and tensor issue
+
+Warps four and five handle issue and supply independently. Each stage
+covers 64 contracting columns. Three 32 KiB slots leave room for two CTAs
+per SM and allow two later loads to overlap the current contraction.
+A fourth slot would exceed the two-CTA shared budget. The supply warp
+copies a 128-row BF16 panel and two 64-row by 64-column weight slabs.
+The panel has K-major rows. The slabs have contiguous hidden columns
+and an MN-major tensor descriptor. Both use 128-byte swizzling.
+The packed panel ends at the pitch, with a cleared tail. The weight
+maps end at the true contraction widths. Tensor copies zero-fill
+overhangs in K, hidden columns and physical panel rows.
+
+For values the supplier copies only the weights. Warps zero through
+three load the FP32 value gradients and round pairs once to BF16.
+Sixteen lanes cover a value row, four floats each. Adjacent lanes
+share a 32-byte sector and supply the two halves of one shared vector.
+After packing the current values, the workers load the next set before
+waiting for their slot. The first two sets can overlap routing. The issuer signals when every
+routing stage has issued. The converters join the reuse sequence
+there, so a free phase from an earlier lap cannot authorize a write.
+Both supplier and converters wait for the previous tensor read of
+their slot. Copy completion publishes the TMA operands. A separate
+barrier counts the four converter warps after their proxy fences.
+The issuer waits for both publications on value stages. It issues
+four 16-wide steps per stage and releases that slot by tensor commit.
+The physical slot follows the combined ordinal. The converter
+barrier follows the value ordinal alone.
+
+### Final addition
+
+A final tensor commit permits both reading the accumulated result
+and reusing the first operand slot as four warp-private pages.
+Each warp issues destination loads for two 32-column groups together.
+It reads 32 columns per lane from its tensor rows at a time. The page
+permutes eight 16-byte vectors by XOR with the low three row bits.
+The writing wavefront spans eight rows at one vector index. The
+reading wavefront spans eight vector indices at one row. Both
+cover the eight vector banks once. Warp joins protect publication
+and reuse. Each lane adds and stores a contiguous quartet. A scalar
+access arm covers weaker alignment, odd batch pitches and even
+value widths that end inside a vector. All warps join before the
+issuing warp returns the tensor allocation.
+
+## Prefill weight gradients
+
+The private weight projection shares the hidden projection's tensor issue,
+value conversion and additive drain. Its grid covers disjoint routing and
+value parameter rows. Each CTA owns 128 parameter rows and 64 or 128 hidden
+columns. Value rows restart at zero after the last routing tile. A disabled
+family occupies no tiles. Each owner reduces all physical token tiles in the
+current panel before adding once to its FP32 destination. Caller stream
+order preserves the additions across panels.
+
+The contraction visits 64 tokens per stage. Both operands use MN-major
+descriptors. The packed routing gradient occupies two swizzled 64 by 64
+slabs. The hidden operand uses one or two such slabs. The supplier maps
+the physical tile index to a batch and token offset. The hidden tensor
+map retains the input batch stride and stops at the logical token count,
+so the padded rows of the reduction multiply zero. The routing gradient
+starts at the panel origin. Each output family guards its own final row.
+
+For a value tile the four converter warps replace the routing copies.
+Warps zero and one cover both halves of the token range for the first
+64 channels. Warps two and three cover the next 64 channels. Each lane
+reads four adjacent FP32 values from a row and writes the corresponding
+BF16 half-vector. Conversion starts on the first visit, so its publication
+and reuse phases follow the same ordinal as supply and issue. Routing
+tiles have no conversion dependency. The final tensor commit releases
+the accumulator for the same warp-private relayout as the hidden gradient.
+
+The weight diagnostic can split value tiles into contiguous token slices.
+The residual workspace allowance pays for one FP32 partial plane per
+additional slice. Each slice covers its share of the physical panel,
+with one extra token tile for each of the first slices when needed.
+Slice zero adds into the destination. The remaining slices write
+disjoint partials without loading prior destination values. The
+caller stream orders the finish after all projection CTAs. Each finish
+thread loads the partials for one element, adds them in slice order
+and stores once. The partial planes can be reused after that finish.
+
+The private projection comparison can prepare a common BF16 value panel
+before launching the two projections. It rounds the existing FP32 values
+once to the same BF16 representation as the converters and zeroes the
+padding at the end of each row. dX uses a K-major shared tile and dW
+uses two MN-major slabs from that same panel. For split weight tiles,
+the value map starts at the panel-local slice origin. The hidden state
+map still uses the absolute physical token tile. In the packed arms,
+the copy barrier publishes both operands. The issue warp needs no
+converter publication or startup handoff. The timed comparison
+includes conversion, both projections and the ordered finish.
+
+Routing weights can use the same split and finish in the private
+projection comparison. The grid divides by the selected family's
+own output tile count. The Z map advances to the panel-local slice
+origin, and routing and value partials occupy disjoint regions. The
+host charges route slices first and funds value slices from the
+remainder of the diagnostic allowance. Each family with more than
+one slice gets its own ordered finish.
+
+The bias reduction can split its tile-major partials into four
+contiguous intervals and fold the resulting sums into the existing
+destination in interval order. Its private scratch holds four FP32
+values per output column and is reused across panels. If the
+allowance cannot fund that storage or the panel has fewer than four
+tiles, one CTA interval per output range uses the original reduction.
+
+The private workspace comparison applies the same cap to both
+projection paths. The direct path can devote those bytes to a larger
+routing panel. When packing values reduces capacity, the packed path
+uses shorter balanced panels and reuses each buffer after both
+projections complete on the caller stream. Its timing includes
+activation and bias, packing, both projections and the finishes.

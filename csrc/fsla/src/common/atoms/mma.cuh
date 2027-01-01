@@ -54,11 +54,22 @@ struct MatrixDescriptor {
 struct TensorInstruction {
   unsigned value;
 
+  //: B is MN-major. A runtime output stripe has a validated whole number of eight-column groups.
+  __host__ __device__ static constexpr TensorInstruction bf16_mn(unsigned columns, unsigned rows) {
+    return {(1u << 4) | (1u << 7) | (1u << 10) | (1u << 16) | ((columns >> 3) << 17)
+            | ((rows >> 4) << 24)};
+  }
+
   template <int N>
   __host__ __device__ static constexpr TensorInstruction bf16(unsigned rows) {
     static_assert(N % 8 == 0);
-    return {(1u << 4) | (1u << 7) | (1u << 10) | (1u << 16) | ((N >> 3) << 17)
-            | ((rows >> 4) << 24)};
+    return bf16_mn(N, rows);
+  }
+
+  //: Both operands expose contiguous output coordinates. Bit 15 selects MN-major A.
+  template <int N>
+  __host__ __device__ static constexpr TensorInstruction bf16_mn(unsigned rows) {
+    return {bf16<N>(rows).value | (1u << 15)};
   }
 
   __host__ __device__ static constexpr TensorInstruction bf16_shared(unsigned columns,

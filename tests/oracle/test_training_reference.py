@@ -1,6 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""Exercise the reference independently while the public training descriptors refuse incomplete calls."""
+"""Check the public training reference and its dependence on the selected execution plan."""
 from __future__ import annotations
 
 import pytest
@@ -10,7 +10,6 @@ from fsla_devtools.cells.streams import Stream
 import fsla
 from fsla.execution.context import context_of
 from fsla.execution.geometry import _shape
-from fsla.ops._ext import KernelNotBuilt
 from fsla.ops.constants import READOUT_EPS
 from fsla.ops.window import window_of
 from measure.cells import by_name
@@ -29,14 +28,15 @@ def _fixed_reference(call, strategy=None):
     return result
 
 
-def test_owed_workspace_prevents_default_selection():
+def test_default_selection_supplies_the_reference_plan():
     cell = by_name("layer-dense-softmax-4-T40-w96-b3-dv32-h2-s7")
     call = training.prepare(cell, {})
-    with pytest.raises(KernelNotBuilt, match="intra_backward"):
-        training.subject(call)
     assert call.selection is None
     with pytest.raises(RuntimeError, match="observed execution plan"):
         training.reference(call)
+    result = training.subject(call)
+    assert call.selection is not None
+    assert result.keys() == training.slots.keys()
 
 
 def test_registered_fixture_reference_covers_all_targets():

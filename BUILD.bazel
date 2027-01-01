@@ -7,6 +7,7 @@
     bazel build //:listing --output_groups=+sass   # the library's line listing and its SASS, warpline's (docs/guides/census.md)
 """
 
+load("//csrc/fsla/src/produce_prefill_backward/blackwell:arms.bzl", "PRODUCE_PREFILL_BACKWARD_AUX")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
 load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
@@ -83,7 +84,7 @@ fsla_extension(
     #: selection header -- a kernel's dispatch unit, the planner's environment unit (tests/integration/test_scoped_units.py holds the list)
     scoped_deps = [
         "//csrc/fsla:%s_arm_set" % kernel
-        for kernel in KERNELS
+        for kernel in KERNELS + PRODUCE_PREFILL_BACKWARD_AUX.keys()
     ] + [
         "//csrc/fsla/src/%s:units" % kernel
         for kernel in KERNELS
