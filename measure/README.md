@@ -23,6 +23,12 @@ is fsla's reading:
   cell's logical widths, its values and a dense state, empty or holding a carried cell's entry (`seed`).
   Storage uses the cell's explicit order when present. Otherwise the fewest dense parties come first.
 
+The systems measurements use alternating sparsemax (entmax 2) and softmax, with a dense softmax
+control. Gain 1 preserves the initialized weights. The matched gains 0.25, 0.5, 1, 2 and 4 scale
+only the routing projection. Compare live digits from the actual produced operands. The forward
+oracle uses the 65,536-token centre for isolated U8 error and the 8,256-token, three-level input
+for chained prefill. Kernel development fixtures select their own activations and gains.
+
 **`BUILD.bazel`, `entries.bzl` — THE TIMING ENTRIES AND SESSIONS, THE DIFF SIDES, THE INSTRUMENTS AND THE RECORDS'
 STORES.** `entries.bzl` declares one `timing_entry` an arm and a cell (`<arm>_<cell>`), timed by devtools' one stopwatch: every
 subject of `subjects.py` on every central cell of its kind it takes (`@fsla_cells//:cells.bzl`), each an arm of

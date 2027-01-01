@@ -113,6 +113,7 @@ cpu_test(
         "//fsla/ops:_ext",
         "//fsla/ops:produce",
         "//fsla/ops:window",
+        "//fsla/routing:composition",
         "//fsla/routing:types",
         "//fsla/routing:producer",
         "//fsla/routing:projection",

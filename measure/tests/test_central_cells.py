@@ -1,7 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """fsla's reading of the central cells (`measure/cells`): every central layer cell's routing is an FSLA declaration
-the layer accepts. No GPU: nothing here draws a cell."""
+the layer accepts. Host checks use deterministic draws."""
 from __future__ import annotations
 
 import dataclasses
@@ -37,7 +37,7 @@ def test_a_dense_layer_cell_builds_the_layer_of_its_alternating_partner_of_one_s
     cells = {c.name: c for c in map(build, central().cells.values()) if c.kind == "layer"}
     pairs = []
     for name, dense in cells.items():
-        alt = cells.get(name.replace("layer-dense-softmax-", "layer-alt-entmax1.5-", 1)) if "-dense-" in name else None
+        alt = cells.get(name.replace("layer-dense-softmax-", "layer-alt-entmax2-", 1)) if "-dense-" in name else None
         if alt is not None and alt.seed == dense.seed and 7400 < dense.seed < 7500:
             pairs.append((dense, alt))
     assert {d.routing.N for d, _ in pairs if not d.decode_steps} == {256, 4096, 65536, 1048576}
@@ -55,11 +55,11 @@ def test_shared_weights_survive_changes_to_router_geometry_and_prompt_shape():
 
     from measure.cells.layer import seeded_layer
 
-    root = cell("layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4-g4-s7401")
+    root = cell("layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-s7401")
     before = torch.random.get_rng_state()
     centre = seeded_layer(root, "cpu")
-    for spec in (cell("layer-alt-entmax1.5-256x256-T65536-w2048-q4-h4-g4-s7401"),
-                 cell("layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q8-h4-g4-s7401"),
+    for spec in (cell("layer-alt-entmax2-256x256-T65536-w2048-q4-h4-s7401"),
+                 cell("layer-alt-entmax2-16x16x16x16-T65536-w2048-q8-h4-s7401"),
                  dataclasses.replace(root, B=4, tokens=128)):
         other = seeded_layer(spec, "cpu")
         assert torch.equal(centre.v_proj.weight, other.v_proj.weight)
@@ -74,17 +74,41 @@ def test_gain_sweep_scales_only_the_routing_projection():
     from fsla_devtools.cells import cell
 
     def weights(suffix):
-        spec = cell(f"layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4{suffix}-s7401")
+        spec = cell(f"layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4{suffix}-s7401")
         return Fixture(PARTS, cell=spec, device="cpu")["layer"].state_dict()
 
     unit = weights("")
     assert "route_W" in unit
-    for gain in (4, 8, 16):
+    for gain in (0.25, 0.5, 2, 4):
         scaled = weights(f"-g{gain}")
         assert scaled.keys() == unit.keys()
         for key, value in unit.items():
             expected = value * gain if key == "route_W" else value
             assert torch.equal(scaled[key], expected), (gain, key)
+
+
+def test_sparsemax_gain_changes_live_digits_on_matched_inputs():
+    import torch
+    from fsla_devtools.cells import cell, layer
+
+    from fsla.routing.composition import route_logits, routing_levels
+    from measure.cells.layer import seeded_layer
+
+    stem = "layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4"
+    spec = cell(f"{stem}-s7401")
+    x = layer.realize(dataclasses.replace(spec, tokens=128), device="cpu").x
+    counts = []
+    with torch.no_grad():
+        for suffix in ("-g0.25", "-g0.5", "", "-g2", "-g4"):
+            model = seeded_layer(cell(f"{stem}{suffix}-s7401"), "cpu")
+            logits, _ = route_logits(x, model.routing, model._weights(x))
+            live = {}
+            routing_levels(logits, model.routing.layout(), support=live)
+            assert set(live) == {(0, 0), (0, 2)} | {(term, level) for term in range(1, 5) for level in (1, 3)}
+            counts.append(torch.stack([mask.float().sum(-1).mean() for mask in live.values()]))
+    support = torch.stack(counts)
+    print("Mean live digits per sparse factor in gain order", support.tolist())
+    assert (support[1:] < support[:-1]).all()
 
 
 def test_a_cells_dense_levels_are_those_its_routing_states():

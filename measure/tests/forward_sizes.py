@@ -28,21 +28,21 @@ from tests.oracle.tolerances import BF16_RTOL
 
 #: Each paired control draws its own registered inputs. The largest grids use a bounded causal prefix.
 _PROMPTS = (
-    "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4-g4-s7401",
-    "layer-dense-softmax-16x16x16x16-T65536-w2048-q4-h4-g4-s7401",
-    "layer-alt-entmax1.5-16x16-T65536-w2048-q4-h4-g4-s7401",
-    "layer-dense-softmax-16x16-T65536-w2048-q4-h4-g4-s7401",
+    "layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-s7401",
+    "layer-dense-softmax-16x16x16x16-T65536-w2048-q4-h4-s7401",
+    "layer-alt-entmax2-16x16-T65536-w2048-q4-h4-s7401",
+    "layer-dense-softmax-16x16-T65536-w2048-q4-h4-s7401",
 )
 _EXTREMES = (
-    "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-h4-g4-s7401",
-    "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q16-h4-g4-s7401",
-    "layer-alt-entmax1.5-32x32x32x32-T65536-w2048-q4-h4-g4-s7401",
-    "layer-dense-softmax-32x32x32x32-T65536-w2048-q4-h4-g4-s7401",
-    "layer-alt-entmax1.5-16x16x16x16-T1048576-w2048-q4-h4-g4-s7401",
+    "layer-alt-entmax2-16x16x16x16-T65536-w2048-h4-s7401",
+    "layer-alt-entmax2-16x16x16x16-T65536-w2048-q16-h4-s7401",
+    "layer-alt-entmax2-32x32x32x32-T65536-w2048-q4-h4-s7401",
+    "layer-dense-softmax-32x32x32x32-T65536-w2048-q4-h4-s7401",
+    "layer-alt-entmax2-16x16x16x16-T1048576-w2048-q4-h4-s7401",
 )
 _PREFIXES = (
-    "layer-alt-entmax1.5-16x16x16x16-T1048576-w2048-q4-h4-g4-dec1-s7430",
-    "layer-dense-softmax-16x16x16x16-T1048576-w2048-q4-h4-g4-dec1-s7430",
+    "layer-alt-entmax2-16x16x16x16-T1048576-w2048-q4-h4-dec1-s7430",
+    "layer-dense-softmax-16x16x16x16-T1048576-w2048-q4-h4-dec1-s7430",
 )
 NUMERICAL_CASES = {f"{name}.{draw}": (name, draw) for name, draws in (
     ("layer_prefill_stateless", _PROMPTS + _EXTREMES),

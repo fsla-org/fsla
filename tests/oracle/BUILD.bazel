@@ -339,8 +339,8 @@ comparison(
         relation("B", "chained", measure = True, fields = ["y", "state_values", "state_mass"]),
     ],
     arms = [
-        arm("layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4-g4-s7401", paths = ["A", "Q", "B", "C"], timeout_s = 480),
-        arm("layer-alt-entmax1.5-16x16x16-T8256-w2048-q4-h4-g4-s7605", timeout_s = 120),
+        arm("layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-s7401", paths = ["A", "Q", "B", "C"], timeout_s = 480),
+        arm("layer-alt-entmax2-16x16x16-T8256-w2048-q4-h4-s7605", timeout_s = 120),
         arm("carry-alt-k4-16x16x16-T8256-q4-h4-s7604", paths = ["A", "B", "C"], timeout_s = 120),
         arm("carry-dense-64x64-T12288-carried-s7601", paths = ["A", "B", "C"], timeout_s = 120),
         arm("carry-alt-k4-16x16x16-T12288-carried-s7602", paths = ["A", "B", "C"], timeout_s = 120),

@@ -476,9 +476,9 @@ def test_production_prefill_timing_paths(case, terms):
 
 @pytest.mark.cuda
 @pytest.mark.parametrize("draw", [
-    "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4-g4-s7401",
-    "layer-alt-entmax1.5-32x32x32x32-T65536-w2048-q4-h4-g4-s7401",
-    "layer-alt-entmax1.5-16x16x16x16-T1048576-w2048-q4-h4-g4-s7401",
+    "layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-s7401",
+    "layer-alt-entmax2-32x32x32x32-T65536-w2048-q4-h4-s7401",
+    "layer-alt-entmax2-16x16x16x16-T1048576-w2048-q4-h4-s7401",
 ])
 def test_default_policy_on_benchmark_shapes(draw, capsys):
     """Check the matcher’s storage estimates without allocating the full prompt."""
@@ -523,7 +523,7 @@ def test_seeded_suite_cells_and_coverage():
         elif subject == "layer_prefill_continued":
             assert spec.context == 1048576
     assert {c.tokens for c in cells if c.group == 1} == {1 << i for i in range(12, 21)}
-    assert {c.gain for c in cells if c.tokens == 65536 and c.group == 4} == {1, 4, 8, 16}
+    assert {c.gain for c in cells if c.tokens == 65536 and c.group == 4} == {0.25, 0.5, 1, 2, 4}
 
 
 @pytest.mark.parametrize("terms", [1, 4])
