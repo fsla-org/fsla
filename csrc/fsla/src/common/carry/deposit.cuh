@@ -47,7 +47,8 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
   const unsigned n = route.fragment;
   const unsigned span = route.span();
   const unsigned part = rank / kBanks;
-  const unsigned bank = phase.control.z;
+  const unsigned bank = phase.control.z & 255;
+  const unsigned capacity = Compact ? 1u : ops::warp_uniform(phase.control.z >> 8);
   const unsigned length = run.length(bank);
   const bool identity = length == plan::CarryBlock::kWindow;
   const auto owner = FoldPartition::of(route.banks, part, identity);
@@ -68,13 +69,16 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
   const unsigned bar = phase.address.w;
   const auto coord = Compact ? 0u : ops::taken_here(coords + 4 * (rows.scale >> owner.paired));
   const bool writes = ops::taken_here((rows.scale < InstructionBatch::kPacket) & !identity);
-  const auto start = [&](const FoldValues& v, FoldPacket pkt, unsigned count) {
+  using Landing = resource::Stages<Compact ? 1 : 2>;
+  const auto pitch = Compact ? 0u : route.fold_pitch / plan::CarryBlock::kStreamWarps;
+  const auto start = [&](const FoldValues& v, FoldPacket pkt, unsigned count, unsigned visit) {
     const auto field = Compact ? ops::taken_here(coords) + 4 * (rows.scale >> owner.paired) : coord;
     ops::store_shared_u32_if(field, v.coordinate, writes);
     ops::async_fence();
     ops::warp_sync();
     if (contributes && count && issuer) {
-      transfer.start(x, count, identity, origin + pkt.first, coords, bar);
+      const auto slot = Landing::stage(visit);
+      transfer.start(x, count, identity, origin + pkt.first, coords, bar + 8 * slot, pitch * slot);
     }
     ops::warp_sync();
   };
@@ -108,7 +112,7 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
   auto mass = select(first);
   auto current = fetch(first);
   unsigned count = owner.rows(first.count);
-  start(current, first, count);
+  start(current, first, count, loaded);
 
   const auto panel = phase.address.x;
   const auto input = phase.control.x;
@@ -149,7 +153,8 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
   const auto ready = ops::taken_here(1 + 2 * team);
   const auto done_base = phase.control.y;
   const auto target = ops::taken_here(input + (rank << 21));
-  auto delta = resource::Stages<2>::stage(folded) * route.panel_bytes;
+  const unsigned panel_bytes = ops::taken_here(route.panel_bytes);
+  unsigned pos = 0;
   typename Expansion<Levels, Share, Compact>::Captured captured{};
   FoldPacket next{};
   if (rounds > 1) next = packet(1, at + InstructionBatch::kPacket);
@@ -158,41 +163,59 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
     const auto key = resource::Stages<2>::stage(folded);
     const auto parity = resource::Stages<2>::parity(folded) ^ 1;
     const auto done = done_base + 8 * key;
-    const auto free = ops::mbar_test(done, parity);
+    const auto free = ops::mbar_test(done, parity, !pos, true);
+    const auto first_slot = key * capacity;
+    const auto slot_index = first_slot + pos;
+    const unsigned delta = slot_index * panel_bytes;
     //: Consume the current scale before the refill can reuse its
     //: scoreboard. Keep the transpose independent of the pending LDGs.
     const auto owner_lane = Reverse ? ops::taken_here(mapping) >> 8 : src;
     const auto product = ops::lane_broadcast(current.product, owner_lane);
     auto transposed = current;
+    if constexpr (!Compact) {
+      if (i + 1 < rounds) current = fetch(next);
+    }
     transposed.transpose();
     //: A reverse refill widens two vectors per token. Retire the previous
     //: value operand before admitting that wider register batch.
     if constexpr (Reverse) {
       ops::mbar_wait_asked(free, done, parity);
       ops::after_tensor_handoff();
-      transposed.publish({target + 8 * key});
+      transposed.publish({target + 8 * slot_index});
     }
     const auto signed_pair = mass;
+    const auto incoming = owner.rows(next.count);
     if (i + 1 < rounds) {
-      mass = select(next);
-      current = fetch(next);
+      if constexpr (Compact) {
+        mass = select(next);
+        current = fetch(next);
+      } else {
+        //: Launch the next packet before taking the current one. Empty
+        //: packets leave both the landing and its generation unchanged.
+        start(current, next, incoming, loaded + unsigned(count != 0));
+      }
     }
     if (contributes) {
+      const auto slot = Landing::stage(loaded);
       if (count) {
-        ops::mbar_wait_suspended(bar, loaded);
-        loaded ^= 1;
+        ops::mbar_wait_suspended(bar + 8 * slot, Landing::parity(loaded));
+        if constexpr (Compact)
+          loaded ^= 1;
+        else
+          ++loaded;
       }
-      expansion.capture(captured, (Reverse ? (ops::taken_here(mapping) & 255) : token) < count);
+      expansion.capture(captured, (Reverse ? (ops::taken_here(mapping) & 255) : token) < count,
+                        pitch * slot);
     }
     if (i + 1 < rounds) {
-      count = owner.rows(next.count);
-      start(current, next, count);
+      count = incoming;
+      if constexpr (Compact) start(current, next, count, loaded);
       if (i + 2 < rounds) next = packet(i + 2, at + 2 * InstructionBatch::kPacket);
     }
     if constexpr (!Reverse) {
       ops::mbar_wait_asked(free, done, parity);
       ops::after_tensor_handoff();
-      transposed.publish({target + 8 * key});
+      transposed.publish({target + 8 * slot_index});
     }
     if constexpr (Reverse) {
       if (!slice)
@@ -202,30 +225,43 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
                                           rank, n, signed_pair);
     }
     if (contributes) expansion.publish(captured, span, product, delta, span >= 16 || index() < 16);
-    ops::async_fence();
-    ops::tensor_writes_done();
-    if (worker.operands_ready(owns_issue, ready + key, 128)) {
-      FoldIssue<kBanks> port;
-      FoldRun counts{};
-      if constexpr (Compact) {
-        const auto a = ops::load_shared_v4(saved);
-        const auto b = ops::load_shared_v4(saved + 16);
-        const auto c = ops::load_shared_v4(saved + 32);
-        port = {a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z};
-        counts.ab = c.w;
-        counts.cd = ops::load_shared_u32(saved + 48);
-      } else {
-        port = mma;
-        counts = run;
+    if (pos + 1 == capacity || i + 1 == rounds) {
+      ops::async_fence();
+      ops::tensor_writes_done();
+      if (worker.operands_ready(owns_issue, ready + key, 128)) {
+        FoldIssue<kBanks> port;
+        FoldRun counts{};
+        if constexpr (Compact) {
+          const auto a = ops::load_shared_v4(saved);
+          const auto b = ops::load_shared_v4(saved + 16);
+          const auto c = ops::load_shared_v4(saved + 32);
+          port = {a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z};
+          counts.ab = c.w;
+          counts.cd = ops::load_shared_u32(saved + 48);
+        } else {
+          port = mma;
+          counts = run;
+        }
+        port.input += 8 * first_slot;
+        port.panel += (first_slot * panel_bytes) / 16;
+        port.second += (first_slot * panel_bytes) / 16;
+        if constexpr (Reverse) port.selectors += key * (pullback::SignedSelector::kStage / 16);
+        auto first_token = at - pos * InstructionBatch::kPacket;
+#pragma unroll 1
+        for (unsigned j = 0; j <= pos; ++j) {
+          FoldIssue<kBanks>::template accumulate<Reverse>(counts, port, first_token, slice, issuer);
+          port.input += 8;
+          port.panel += panel_bytes / 16;
+          port.second += panel_bytes / 16;
+          first_token += InstructionBatch::kPacket;
+        }
+        ops::commit_tensor(done, issuer);
       }
-      port.input += 8 * key;
-      port.panel += delta / 16;
-      port.second += delta / 16;
-      if constexpr (Reverse) port.selectors += key * (pullback::SignedSelector::kStage / 16);
-      FoldIssue<kBanks>::template accumulate<Reverse>(counts, port, at, done, slice, issuer);
+      pos = 0;
+      ++folded;
+    } else {
+      ++pos;
     }
-    delta ^= route.panel_bytes;
-    ++folded;
     at += InstructionBatch::kPacket;
   }
 }

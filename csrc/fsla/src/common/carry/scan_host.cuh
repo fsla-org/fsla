@@ -10,6 +10,7 @@
 #include "common/carry/scan_inputs.cuh"
 #include "common/arch_runtime.cuh"
 #include "common/arm_switch.cuh"
+#include "common/carry/cluster_policy.cuh"
 #include "common/carry/operands.cuh"
 #include "common/select.cuh"
 #include "common/state_page.cuh"
@@ -31,15 +32,15 @@ struct Writes {
 };
 
 template <class Query>
-unsigned physical_cluster(unsigned boxes, unsigned slices, int sms, unsigned limit, Query query) {
-  const I64 blocks = I64{boxes} * slices;
-  const auto waves = (blocks + sms - 1) / sms;
-  for (unsigned width = limit; width > 1; width /= 2) {
-    int resident = 0;
-    FSLA_CUDA_CHECK((query(boxes, slices, width, &resident)));
-    if (resident > 0 && waves * resident * width >= blocks) return width;
-  }
-  return 1;
+unsigned scan_cluster(const plan::CarryCall& call, unsigned boxes, int sms, unsigned limit,
+                      Query query) {
+  const auto slices = call.slices();
+  return physical_cluster(I64{boxes} * slices, call.boxes_per_writer(), sms, limit,
+                          [&](unsigned width) {
+                            int resident = 0;
+                            FSLA_CUDA_CHECK((query(boxes, slices, width, &resident)));
+                            return resident;
+                          });
 }
 
 template <bool Reverse, class Arguments>

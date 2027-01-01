@@ -13,8 +13,17 @@ namespace fsla::carry {
 struct FoldTiles {
   //: FIXED by four state banks, eight metadata columns and the tensor allocation.
   static constexpr unsigned kColumns = 512, kState = 256, kInput = 264;
-  static constexpr unsigned kStage = 8 * plan::CarryBlock::kSchedulers;
-  static constexpr unsigned kPartial = kInput + plan::CarryBlock::kReadBatch * kStage;
+  //: FIXED by four BF16 steps at eight operand columns per step.
+  static constexpr unsigned kReadColumns = 32;
+  static constexpr unsigned kPartial = kInput + plan::CarryBlock::kReadTeams * kReadColumns;
+
+  __host__ __device__ static constexpr unsigned read_input(unsigned team) {
+    return kInput + team * kReadColumns;
+  }
+
+  __host__ __device__ static constexpr unsigned read_steps(unsigned band) {
+    return band < 2 * kReadColumns ? band / 16 : kReadColumns / 8;
+  }
 
   __host__ __device__ static constexpr unsigned mass_column(unsigned team) {
     return kColumns - 8 * (team + 1);

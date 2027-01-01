@@ -42,9 +42,11 @@ A group with no work closes its stream and its outstanding turns.
 
 ## Reverse prefix comparison
 
-Divide the warp into groups of eight lanes. The first group prices local prefix sizes
-in order of increasing volume. The next two groups evaluate paired prefixes for two
-and four CTAs. Unused lanes participate in the votes. Keep one deposit cost per lane.
+The first eight lanes price local prefix sizes in increasing volume order.
+The next sixteen form four groups for clusters of 2, 4, 8 and 16 CTAs. Each
+group prices deposit prefixes of 16, 32, 64 and 128 leaves. Broadcast the
+winner's group exponent and deposit size. Unused lanes participate in every
+collective. Keep one deposit cost per lane.
 Each local contraction lane broadcasts each local deposit price in turn and retains
 the least combined cost. This evaluates the full Cartesian product while visiting the
 deposit terms once per size. Break equal costs by cluster size, deposit volume and

@@ -40,12 +40,13 @@ def _record(buf, widths, share, terms, reverse, tokens):
         tiles.append(tile)
         orders.append(order)
     group, = struct.unpack_from("<I", buf, 40)
-    assert group in (1, 2, 4)
+    assert group in (1, 2, 4, 8, 16)
     volume = min(math.prod(widths), 32768 // share)
     assert all(math.prod(box) == volume for box in boxes)
     assert math.prod(map(max, *boxes)) == volume * group
     f, r = map(math.prod, tiles)
     if group > 1:
+        assert 16 <= f <= 128 and 16 <= r <= 256
         assert f * r == volume * group and all(v == 1 for v in map(min, *tiles))
     n, banks = min(f, 2 * share), 128 // share
     destinations = -(-volume // (banks * n))

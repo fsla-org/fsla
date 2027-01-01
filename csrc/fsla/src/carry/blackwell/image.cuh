@@ -83,41 +83,6 @@ struct StateOwner {
     return base(tensor) + FoldTiles::mass_column(team);
   }
 
-  //: Each rank saves two contiguous vectors per lane outside its read landing.
-  __device__ ops::SmemAddr backup(CarryPrefix& arena, const plan::CarryRoute& route) const {
-    const unsigned row = rank * ops::kBallotLanes + lane;
-    return ops::smem_addr(&arena) + route.base(team) + route.read_pitch + sizeof(uint4) * row;
-  }
-
-  static constexpr unsigned kHalf = Layout::kMassBytes / 2;
-
-  __device__ void restore_mass(CarryPrefix& arena, const plan::CarryRoute& route) const {
-    if (Shape::kParts > 1 || slice || !route.saves_mass(team)) return;
-    const auto src = backup(arena, route);
-    const auto lo = ops::load_shared_v4(src);
-    const auto hi = ops::load_shared_v4(src + kHalf);
-    const ops::TensorWords8 bits{lo.x, lo.y, lo.z, lo.w, hi.x, hi.y, hi.z, hi.w};
-    ops::write_tensor_words({mass(arena.tensor)}, bits);
-    ops::tensor_writes_done();
-  }
-
-  //: The last sequential read partial reuses columns 480..487. Save
-  //: the new, unrounded state after fold, never the preceding image.
-  __device__ void save_mass(CarryPrefix& arena, const plan::CarryRoute& route) const {
-    if (slice || !route.saves_mass(team)) return;
-    const auto bits = ops::read_tensor_octet({mass(arena.tensor)});
-    const auto dst = backup(arena, route);
-    ops::tensor_reads_done();
-    static_for<2>([&](auto j) {
-      const auto* v = bits.values + 4 * j;
-      ops::store_shared_u128_if(dst + j * kHalf,
-                                make_uint4(__float_as_uint(v[0]), __float_as_uint(v[1]),
-                                           __float_as_uint(v[2]), __float_as_uint(v[3])),
-                                true);
-    });
-    ops::before_tensor_handoff();
-  }
-
   __device__ ops::TensorOctet capture_mass(unsigned tensor, unsigned n) const {
     ops::TensorOctet m{};
     if (!slice) {

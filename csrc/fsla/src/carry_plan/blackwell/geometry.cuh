@@ -31,6 +31,11 @@ using carry::planning::kSeedBits;
 using carry::planning::kWarpTerms;
 using carry::planning::rank_levels;
 
+//: FIXED bounds on the distributed fold and read prefixes.
+inline constexpr int kRemoteFoldBits = 7;
+//: FIXED by the 256-digit limit on the read prefix.
+inline constexpr int kRemoteReadBits = 8;
+
 struct Reuse {
   //: FIXED by the reuse policy. Equal gains share a bucket for four doublings.
   static constexpr int kGrowthBucketBits = 4;
@@ -81,7 +86,8 @@ __device__ __forceinline__ Local grow(const Arguments& args, unsigned index, int
 
   const int level = lane % kLevels;
   const int read_terms = args.read_terms;
-  const auto* density = args.density + std::uint64_t{index} * (read_terms + 1) * Depth;
+  const unsigned stride = (static_cast<unsigned>(read_terms) + 1) * Depth;
+  const auto* density = args.density + std::uint64_t{index} * stride;
   const bool writer = lane < Depth;
   const auto term = [&](int i) { return lane / kLevels + i * kWarpTerms; };
   const auto live = [&](int row) { return row < read_terms && level < Depth; };
@@ -155,10 +161,11 @@ __device__ __forceinline__ Placement forward(const Arguments& args, int lane,
   //: aligned group and each side retains the low digits of the other prefix.
   Shape read_box = box;
   unsigned group = 1;
+  static_assert(plan::CarryBlock::kMaxCluster <= 1u << (ops::kBallotLanes / kPrefixes));
   if (ops::lane_all(args.cluster > 1)) {
     const unsigned log_group = 1 + lane / kPrefixes;
     const unsigned fb = kSeedBits + lane % kPrefixes;
-    const unsigned rb = Storage::kVolumeBits + log_group - min(fb, 7u);
+    const unsigned rb = Storage::kVolumeBits + log_group - min(fb, unsigned(kRemoteFoldBits));
     Shape topology = 0;
     int old_f = 0, old_r = 0;
     static_for<Depth>([&](auto i) {
@@ -168,7 +175,8 @@ __device__ __forceinline__ Placement forward(const Arguments& args, int lane,
     });
     const Shape ft = fold.prefix<Depth>(topology, fb);
     const Shape rt = read.prefix<Depth>(topology, rb);
-    bool legal = (1u << log_group) <= args.cluster && fb <= 7 && rb >= kSeedBits && rb <= 8;
+    bool legal = (1u << log_group) <= args.cluster && fb <= kRemoteFoldBits && rb >= kSeedBits
+                 && rb <= kRemoteReadBits;
     static_for<Depth>([&](auto i) { legal &= !exponent(ft, i) || !exponent(rt, i); });
     const float fv = table.visits<Depth>(Probability::kWriter, ft, base_address)
                      * __uint_as_float((127 - fb) << 23);

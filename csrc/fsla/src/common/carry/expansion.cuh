@@ -77,6 +77,10 @@ struct Expansion {
   struct Outside {
     unsigned base, shift, mask;
 
+    __host__ __device__ constexpr unsigned pair(unsigned first, unsigned width) const {
+      return 0x11u * (first & 3u) + (((width >> shift) & mask) << 4);
+    }
+
     //: Pack the byte indices for eight consecutive tuples in nibbles.
     //: Each projection is aligned to its extent within its containing octet.
     __host__ __device__ constexpr unsigned selectors(unsigned bits) const {
@@ -111,16 +115,26 @@ struct Expansion {
   struct Captured {
     uint2 first, second;
     uint4 more[kVectors > 1 ? kVectors - 1 : 1];
-    std::conditional_t<Pair, unsigned, uint2> digits[Levels > 1 ? Levels - 1 : 1];
+    unsigned digits[Levels > 1 ? Levels - 1 : 1];
   };
 
-  unsigned pitch;
+  static constexpr unsigned kPitch = 2 * plan::CarryBlock::kPacket * sizeof(std::uint16_t);
+
+  struct PanelVectors {
+    unsigned first, second;
+  };
+
+  //: Rotate leaf offsets before adding any address. The arena can start
+  //: in either half of a 32-leaf span, including in cluster memory.
+  __host__ __device__ constexpr PanelVectors panel_vectors(unsigned delta) const {
+    return {dst + delta + kPitch * rotation, dst + delta + kPitch * (rotation ^ 16u)};
+  }
+
   unsigned octets, step, dst, rotation;
   unsigned picks[Levels > 1 ? Levels - 1 : 1];
 
   __device__ void place(const plan::CarryRoute& route, unsigned lead_mask, unsigned k,
                         unsigned leaf, unsigned rank, unsigned target) {
-    pitch = 2 * plan::CarryBlock::kPacket * sizeof(std::uint16_t);
     octets = ops::warp_uniform(FoldTiles::octets(lead_mask + 1, route.split));
     step = lead_mask + 1;
     rotation = FoldTiles::rotation(k, octets);
@@ -133,13 +147,13 @@ struct Expansion {
     static_for<Levels - 1>([&](auto i) {
       auto& src = other[i];
       src.base = ops::taken_here(src.base + ((leaf >> src.shift) & src.mask));
-      const auto select = src.selectors(ops::last_set(step));
       if constexpr (Pair) {
+        const auto select = src.selectors(ops::last_set(step));
         choices |= (select & 255) << (8 * i);
         choices |= ((src.base >> 3) & 1) << (24 + i);
       } else
-        picks[i] = ops::taken_here(select);
-      src.base = ops::taken_here(src.base & ~7u);
+        picks[i] = ops::taken_here(src.pair(src.base, step));
+      src.base = ops::taken_here(src.base & (Pair ? ~7u : ~3u));
     });
     if constexpr (Pair && Levels > 1) {
       picks[0] = ops::taken_here(choices);
@@ -148,7 +162,7 @@ struct Expansion {
 
   //: Capture and publication use the same run-invariant octet count.
   //: A masked load supplies zero. An absent vector is never read.
-  __device__ void capture(Captured& raw, bool live) const {
+  __device__ void capture(Captured& raw, bool live, unsigned offset = 0) const {
     static_for<Levels - 1>([&](auto i) {
       auto addr = other[i].base;
       if constexpr (Pair && i > 0) {
@@ -156,22 +170,23 @@ struct Expansion {
         const auto stride = 256u << ((choices >> 27) & 1);
         addr = (other[0].base & ~15u) + i * stride + ((choices >> (21 + i)) & 8);
       }
-      const auto v = ops::load_shared_u64_if(addr, live);
-      if constexpr (Pair)
+      if constexpr (Pair) {
+        const auto v = ops::load_shared_u64_if(addr + offset, live);
         raw.digits[i] = ops::taken_here(ops::prmt(v.x, v.y, ops::taken_here(picks[0]) >> (8 * i)));
-      else
-        raw.digits[i] = v;
+      } else {
+        raw.digits[i] = ops::load_shared_u32_if(addr + offset, live);
+      }
     });
     if (octets == 1) {
-      raw.first = ops::load_shared_u64_if(leading, live);
+      raw.first = ops::load_shared_u64_if(leading + offset, live);
       raw.second = {};
     } else {
-      const auto vector = ops::snapshot_shared_if(leading, live);
+      const auto vector = ops::snapshot_shared_if(leading + offset, live);
       raw.first = {vector.x, vector.y};
       raw.second = {vector.z, vector.w};
     }
     if constexpr (kVectors > 1) {
-      if (octets > 2) raw.more[0] = ops::snapshot_shared_if(leading ^ 16u, live);
+      if (octets > 2) raw.more[0] = ops::snapshot_shared_if((leading ^ 16u) + offset, live);
     }
   }
 
@@ -179,10 +194,8 @@ struct Expansion {
                              DigitPrefix<Levels>& prefix) const {
     const auto f = prefix.product(leaf, seed, [&](auto i) {
       const auto x = raw.digits[i];
-      if constexpr (Pair)
-        return static_cast<float>((x >> (8 * tuple)) & 255);
-      else
-        return static_cast<float>(ops::prmt(x.x, x.y, picks[i] >> (tuple * 4)) & 255);
+      const auto pair = Pair ? x : ops::prmt(x, x, picks[i]);
+      return static_cast<float>((pair >> (8 * tuple)) & 255);
     });
     return ops::pack_bf16x2(f, f);
   }
@@ -190,27 +203,36 @@ struct Expansion {
   //: The only repeated leading vector is a 16-leaf pair. Widen other
   //: octets at their store, after the pending value bank has been issued.
   //: @region fold_expansion
+  template <bool Wait = false>
   __device__ void publish(const Captured& raw, unsigned n, float product, unsigned delta,
-                          bool store) const {
+                          bool store, unsigned done = 0, unsigned phase = 0) const {
     DigitPrefix<Levels> prefix{};
     prefix.bind(other);
     unsigned f = factor(raw, 0, 0, product, prefix);
     const auto a = ByteOctet::exact(raw.first);
-    const auto base = dst + delta + pitch * rotation;
-    ops::store_shared_u128_if(base, a.scale(f), store);
+    const auto panel = panel_vectors(delta);
+    const auto base = panel.first;
+    const auto first = a.scale(f);
+    //: The forward worker owns this wait. A scan has already waited
+    //: on its shared value and coefficient slot in deposit().
+    if constexpr (Wait) {
+      ops::mbar_wait_suspended(done, phase);
+      ops::after_tensor_handoff();
+    }
+    ops::store_shared_u128_if(base, first, store);
     if (octets > 1) {
       const auto b = ByteOctet::exact(raw.second);
-      ops::store_shared_u128_if(base + pitch * 8, b.scale(f), true);
+      ops::store_shared_u128_if(base + kPitch * 8, b.scale(f), true);
       if constexpr (kVectors > 1) {
         if (octets > 2) {
           const auto v = raw.more[0];
-          const unsigned next = dst + delta + pitch * (rotation ^ 16);
+          const unsigned next = panel.second;
           ops::store_shared_u128_if(next, ByteOctet::exact({v.x, v.y}).scale(f), true);
-          ops::store_shared_u128_if(next + pitch * 8, ByteOctet::exact({v.z, v.w}).scale(f), true);
+          ops::store_shared_u128_if(next + kPitch * 8, ByteOctet::exact({v.z, v.w}).scale(f), true);
         } else if (n > 2 * step) {
           f = factor(raw, 1, step, product, prefix);
-          ops::store_shared_u128_if(base + pitch * step, a.scale(f), true);
-          ops::store_shared_u128_if(base + pitch * (step + 8), b.scale(f), true);
+          ops::store_shared_u128_if(base + kPitch * step, a.scale(f), true);
+          ops::store_shared_u128_if(base + kPitch * (step + 8), b.scale(f), true);
         }
       }
     }

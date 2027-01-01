@@ -18,6 +18,32 @@ namespace fsla::carry::blackwell {
 
 using Layout = plan::CarryBlock;
 
+//: Each stream alternates two nonadjacent, 16-byte aligned pages.
+//: A halfword holds a word offset relative to the arena, with parity
+//: in bit zero and stream side in bit one. Only the retired page flips.
+struct PagePair {
+  unsigned value;
+
+  __host__ __device__ static constexpr PagePair bind(unsigned first, unsigned second,
+                                                     unsigned side) {
+    static_assert(Layout::kDeliveryDepth == 2 && Layout::kReadTeams == 2);
+    static_assert(Layout::kRequiredBytes <= 4 * (1u << 16) && alignof(Page) >= 16);
+    return {(first >> 2) | (second << 14) | side * 0x20002u};
+  }
+
+  __host__ __device__ constexpr unsigned address(unsigned base) const {
+    return base + 4 * (value & 0xfffc);
+  }
+
+  __host__ __device__ constexpr unsigned parity() const { return value & 1; }
+
+  __host__ __device__ constexpr unsigned stream() const { return value & 2; }
+
+  __host__ __device__ constexpr void advance() {
+    value = ((value >> 16) | (value << 16)) ^ (1u << 16);
+  }
+};
+
 struct TeamStage {
   std::uint64_t done[2], read_done, digits[Layout::kStreamWarps];
 
@@ -31,6 +57,23 @@ struct TeamStage {
 
 using StripeTurn = resource::TensorTurn<Layout::kStreamWarps>;
 inline constexpr unsigned kTurnPairs = Layout::kSchedulers / 2;
+
+//: A landing has one TMA writer and one rank that captures the projected digits.
+//: Input completions wrap within a stripe. A separate result credit
+//: advances once per stripe, after the final input has been issued.
+struct alignas(16) ReadEdges {
+  resource::Credit raw[Layout::kStreamWarps][6];
+  std::uint64_t consumed;
+  resource::Credit result;
+
+  __device__ void initialize(unsigned rank) {
+    static_for<6>([&](auto i) { raw[rank][i].initialize(1, 1); });
+    if (!rank) {
+      ops::mbar_init(ops::smem_addr(&consumed), 1);
+      result.initialize(1, Layout::kStreamWarps);
+    }
+  }
+};
 
 struct CarryPrefix {
   resource::Shards<IdStage, Layout::kSchedulers> ids;
@@ -51,10 +94,26 @@ struct CarryPrefix {
 
   uint4 fold_origins[16];
   resource::Shards<StripeTurn, kTurnPairs> turns;
+  ReadEdges readers[Layout::kReadTeams];
 };
 
 static_assert(sizeof(CarryPrefix) <= Layout::kPrefixBytes);
 static_assert(sizeof(Page) == Layout::kDeliveryBytes);
+
+struct alignas(16) ServiceEdges {
+  resource::Credit raw[6], scale[2];
+  unsigned product[2][16];
+};
+
+inline constexpr unsigned kServiceOffset = Layout::kCoordinates * Layout::kWorkers;
+static_assert(Layout::Forward::kRoleWarps * sizeof(ServiceEdges) + kServiceOffset
+              <= Layout::kControlBytes);
+
+__device__ inline ServiceEdges& service_edges(CarryPrefix& arena, unsigned team, unsigned rank) {
+  auto* p = reinterpret_cast<ServiceEdges*>(reinterpret_cast<unsigned char*>(&arena)
+                                            + FoldTiles::kSelectors + kServiceOffset);
+  return p[team * 4 + rank];
+}
 
 struct Scheduler {
   CarryPrefix& arena;

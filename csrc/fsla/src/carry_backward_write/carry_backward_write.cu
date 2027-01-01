@@ -46,8 +46,8 @@ void run(std::vector<Tensor> read, std::vector<Tensor> write, std::vector<Tensor
   const auto boxes = static_cast<unsigned>(binding.writers * call.boxes_per_writer());
   arm_switch<CarryBackwardWriteArmSet>({arm.levels, arm.share, arm.window}, [&](auto key) {
     using Row = decltype(key);
-    args.cluster = carry::pullback::physical_cluster(
-        boxes, call.slices(), sms, plan_args.source.cluster,
+    args.cluster = carry::pullback::scan_cluster(
+        call, boxes, sms, plan_args.source.cluster,
         blackwell::capacity<Row::values[0], Row::values[1], Row::values[2]>);
     plan_args.capacity = args.cluster;
     carry_backward_plan::dispatch(call, plan_args, sms, stream);

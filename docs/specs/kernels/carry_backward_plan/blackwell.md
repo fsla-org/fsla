@@ -34,8 +34,9 @@ contract the exit adjoint with the writer's values and weights. Every update of 
 uses the same issuer. Its signed mass selector gives each bank and token half a separate
 column. Only slice zero contributes mass. Preserve signed FP32 adjoints across segments.
 
-A physical cluster admits one, two or four CTAs of a writer and slice. Its logical subgroup
-can be smaller. Each side partitions the same enclosing rectangle. Publish the old values
+The forward launch width bounds each scan. Recheck residency on the scan's compiled arm,
+using the same limit of 1.25 times the local wave count. Each cluster contains one, two,
+four, eight or sixteen CTAs of a writer and slice. Its logical subgroup can be smaller. Each side partitions the same enclosing rectangle. Publish the old values
 and scalar mass directly into the consuming CTA's image. The final receiver acknowledges
 reuse only after every reader retires. Separate logical ownership from physical credits.
 

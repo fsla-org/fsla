@@ -33,7 +33,7 @@ struct ReadBand {
     uint2 digits;
     unsigned selectors;
 
-    //: Two successive nibbles select the bytes for two 16-leaf steps.
+    //: Consecutive nibbles select bytes in increasing leaf order.
     __host__ __device__ unsigned select(unsigned shift) const {
       const unsigned index = selectors >> shift;
 #ifdef __CUDA_ARCH__
@@ -43,7 +43,8 @@ struct ReadBand {
         const auto word = (n & 4) ? digits.y : digits.x;
         return (word >> (8 * (n & 3))) & 255;
       };
-      return byte(index) | (byte(index >> 4) << 8);
+      return byte(index) | (byte(index >> 4) << 8) | (byte(index >> 8) << 16)
+             | (byte(index >> 12) << 24);
 #endif
     }
   };
@@ -53,18 +54,6 @@ struct ReadBand {
   //: A rank keeps the token's row through all bands of the stripe.
   unsigned leading, outside;
   bool live;
-
-  __device__ void bind(const DigitProjection<Levels, kRows>& data, const ReadRows& rows,
-                       unsigned lane) {
-    const unsigned token = lane;
-    live = token < rows.count;
-    width = data.bytes - 16 * (Levels - 1);
-    const auto raw = data.source[0].raw;
-    const unsigned gap = rows.implicit ? 0 : (token & ~3u) * 16;
-    leading =
-        ops::taken_here(raw + 32 * kRows * (Levels - 1) + width * token + (width < 32 ? gap : 0));
-    if constexpr (Levels > 1) outside = raw + 16 * token + gap;
-  }
 
   //: @region read_registers
   __device__ void capture_leading() {
@@ -76,11 +65,21 @@ struct ReadBand {
     }
   }
 
-  __device__ void capture_outside(uint4 entry) {
+  //: One aligned row covers every band using this landing. Keep
+  //: both octets until a changed origin calls for another transfer.
+  uint4 aligned[Levels > 1 ? Levels - 1 : 1]{};
+
+  __device__ void capture_outside() {
+    static_for<Levels - 1>(
+        [&](auto i) { aligned[i] = ops::snapshot_shared_if(outside + 32 * kRows * i, live); });
+  }
+
+  __host__ __device__ void select_band(uint4 entry) {
     const unsigned selectors[3] = {entry.y, entry.z, entry.w};
     static_for<Levels - 1>([&](auto i) {
-      const auto addr = outside + 32 * kRows * i + ((entry.x >> (8 * i)) & 8);
-      other[i].digits = ops::load_shared_u64_if(addr, live);
+      const auto v = aligned[i];
+      const bool high = (entry.x >> (8 * i)) & 8;
+      other[i].digits = high ? make_uint2(v.z, v.w) : make_uint2(v.x, v.y);
       other[i].selectors = selectors[i];
     });
   }
@@ -94,29 +93,65 @@ struct ReadBand {
       return (1u << data.source[Levels - 2].shift) - 1;
   }
 
-  struct Products {
-    float low, high;
+  template <class T>
+  struct Factors {
+    T a, b, c, d;
   };
 
-  __host__ __device__ Products products(unsigned shift, float unit, unsigned k, bool second,
-                                        DigitPrefix<Levels>& prefix) const {
+  //: A permutation supplies up to four final outside digits. The
+  //: tuple stride is the leading width. Short bands stop at their last K=16.
+  template <class Pack>
+  __host__ __device__ auto factors(unsigned shift, float unit, unsigned k, unsigned width,
+                                   unsigned batch, unsigned tuples, DigitPrefix<Levels>& prefix,
+                                   Pack pack) const -> Factors<decltype(pack(unit))> {
     if constexpr (Levels == 1) {
-      return {unit, unit};
+      const auto f = pack(unit);
+      return {f, f, f, f};
     } else {
-      constexpr int parents = Levels - 2;
-      const auto bytes = other[parents].select(shift);
-      const auto parent = [&](unsigned offset, unsigned index) {
+      constexpr unsigned parents = Levels - 2;
+      const unsigned bytes = other[parents].select(shift);
+      auto parent = [&](unsigned pos, unsigned offset) {
         return prefix.template parent<parents>(
-            offset, unit, [&](auto i) { return static_cast<float>(other[i].select(index) & 255); });
+            pos, unit, [&](auto i) { return float(other[i].select(offset) & 255); });
       };
-      const float first = parent(k, shift);
-      const float low = first * static_cast<float>(bytes & 255);
-      if (!second) return {low, low};
-      float next = first;
+      const float a = parent(k, shift);
+      const auto product = [&](float ancestor, unsigned index) {
+        const auto digit = [&] {
+#ifdef __CUDA_ARCH__
+          // An immediate selector places a middle byte in a zero word.
+          if (index == 8 || index == 16) return ops::prmt(0u, bytes, 4 + (index >> 3));
+#endif
+          return (bytes >> index) & 255u;
+        }();
+        const float f = ancestor * float(digit);
+        return pack(f);
+      };
+
+      const auto f0 = product(a, 0);
+      //: Aligned power-of-two batches cover one, two or four tuples.
+      //: A parent may change only if its stride is smaller than the batch.
+      //: Preserve prefix order when it changes. Otherwise fan out once.
+      const bool four = tuples == 4;
       if constexpr (parents > 0) {
-        if (prefix.mask[parents - 1] == 15) next = parent(k + 16, shift + 4);
+        if (prefix.mask[parents - 1] < batch - 1) {
+#ifdef __CUDA_ARCH__
+          k = ops::taken_here(k);
+#endif
+          const auto f1 = product(parent(k + width, shift + 4), 8);
+          if (four) {
+            const auto f2 = product(parent(k + 32, shift + 8), 16);
+            const auto f3 = product(parent(k + 48, shift + 12), 24);
+            return {f0, f1, f2, f3};
+          }
+          if (width == 32) return {f0, f0, f1, f1};
+          return {f0, f1, f0, f1};
+        }
       }
-      return {low, next * static_cast<float>((bytes >> 8) & 255)};
+      if (four) return {f0, product(a, 8), product(a, 16), product(a, 24)};
+      if (tuples == 1) return {f0, f0, f0, f0};
+      const auto f1 = product(a, 8);
+      if (width == 32) return {f0, f0, f1, f1};
+      return {f0, f1, f0, f1};
     }
   }
 

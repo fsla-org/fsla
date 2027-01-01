@@ -35,17 +35,19 @@ inline constexpr int kStampLevels = 3;
 using CarryReach = Reach<CarryArm, CarryLayout::kMaxLevels * 2 * kStampLevels>;
 
 //: A window is four pages of one token mask word per lane. It is common to all arms of one prefill.
-template <class R, class Facts>
+template <class R, class Launch, class Facts>
 constexpr int carry_window(const Facts& d) {
   using L = CarryLayout;
   constexpr int window = 4 * L::kPage;
   const auto fits = all(ge(R::smem_per_cta_optin(d), CarryBlock::kRequiredBytes),
-                        ge(R::max_threads_per_sm(d), CarryBlock::kWarps * 32),
-                        ge(R::regs_per_sm(d), CarryBlock::kWarps * 32 * CarryBlock::kRegisters));
+                        ge(R::max_threads_per_sm(d), Launch::kWarps * 32),
+                        ge(R::regs_per_sm(d), Launch::kWarps * 32 * Launch::kRegisters));
   return fits == Truth::kYes ? window : 0;
 }
 
-constexpr int prefill_window(const prefill::Facts& d) { return carry_window<prefill::Reader>(d); }
+constexpr int prefill_window(const prefill::Facts& d) {
+  return carry_window<prefill::Reader, CarryBlock::Forward>(d);
+}
 
 template <bool Planner>
 constexpr CarryReach carry_reach(const prefill::Facts& d) {

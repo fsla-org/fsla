@@ -326,7 +326,7 @@ struct BackwardCarryMatcher {
   static bool launch_reflects(const Facts& d) {
     const auto key = arm(d);
     return key[0] == Read::levels(d).lo && key[1] == CarryBlock::share(Read::d_v(d).lo)
-           && key[2] == carry_window<Read>(d);
+           && key[2] == carry_window<Read, CarryBlock::Scan>(d);
   }
 };
 

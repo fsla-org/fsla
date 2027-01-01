@@ -62,13 +62,14 @@ def _check_geometry(record, widths, dv):
     assert math.prod(box) == min(math.prod(widths), volume)
     read_box = struct.unpack_from("<4H", record, 8)[:depth]
     group = publication_group(record, 0)
-    assert group in (1, 2, 4)
+    assert group in (1, 2, 4, 8, 16)
     assert math.prod(read_box) == math.prod(box)
     assert math.prod(map(max, box, read_box)) == group * math.prod(box)
     for w, b, other, f, r in zip(widths, box, read_box, fold, read, strict=True):
         assert min(b, other, f, r) > 0 and w % b == w % other == 0 and b % f == other % r == 0
     if group > 1:
-        assert math.prod(fold) * math.prod(read) == group * volume
+        f, r = map(math.prod, (fold, read))
+        assert 16 <= f <= 128 and 16 <= r <= 256 and f * r == group * volume
         assert all(min(f, r) == 1 for f, r in zip(fold, read, strict=True))
     for tile, traversal in ((fold, f_order), (read, r_order)):
         assert sorted(traversal) == list(range(depth)) and tile[traversal[0]] >= 16
@@ -94,7 +95,9 @@ def _check_geometry(record, widths, dv):
     assert rp == max(4096, 128 * row_bytes(read, r_order, band))
     assert fp == 64 * row_bytes(fold, f_order, span)
 
-    pitch = max(2 * panel + fp, rp)
-    footprint = 2 * (2 * panel + fp + rp) if workers == 2 else 3 * pitch + max(pitch, rp + 4096 * (parts == 1))
-    assert end == 118 * 1024 + footprint
+    batch = min(216 // (16 * workers), (106 * 1024) // (2 * workers * panel))
+    assert batch > 0 and 2 * fp * workers <= (32768 // (32 * parts)) * (32 * parts + 8) * 2
+    fold_bytes = 2 * batch * workers * panel
+    read_bytes = 2 * 2 * rp
+    assert end == 118 * 1024 + max(fold_bytes, read_bytes)
     return box, fold, read, f_order, r_order

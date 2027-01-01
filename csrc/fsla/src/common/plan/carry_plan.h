@@ -33,35 +33,31 @@ struct CarryRoute {
 
   FSLA_ROUTE_FN constexpr bool concurrent() const { return workers < CarryBlock::kSchedulers; }
 
-  FSLA_ROUTE_FN constexpr unsigned reader_first() const {
-    return CarryBlock::kSchedulers - workers;
+  //: Two disjoint batches share the remaining tensor columns. The only
+  //: possible panel limit below that bound halves the packet capacity.
+  FSLA_ROUTE_FN constexpr unsigned batch() const {
+    constexpr auto slots = CarryBlock::kOperandColumns / (2 * 8);
+    const unsigned limit = workers == CarryBlock::kSchedulers ? slots / 4 : slots / 2;
+    const unsigned room = CarryBlock::kRequiredBytes - CarryBlock::kOperandBase;
+    return 2 * limit * workers * panel_bytes <= room ? limit : limit / 2;
   }
 
   FSLA_ROUTE_FN constexpr unsigned base(unsigned team) const {
-    const unsigned fold_bytes = 2 * panel_bytes + fold_pitch;
-    const unsigned stride = fold_bytes > read_pitch ? fold_bytes : read_pitch;
-    const unsigned offset =
-        team < workers ? team * fold_bytes : workers * fold_bytes + (team - workers) * read_pitch;
-    return CarryBlock::kOperandBase + (concurrent() ? offset : team * stride);
-  }
-
-  FSLA_ROUTE_FN constexpr bool saves_mass(unsigned team) const {
-    return banks == CarryBlock::kStreamWarps && !concurrent()
-           && team == CarryBlock::kSchedulers - 1;
+    return CarryBlock::kOperandBase + team * 2 * batch() * panel_bytes;
   }
 
   FSLA_ROUTE_FN constexpr unsigned bytes() const {
-    constexpr unsigned last = CarryBlock::kSchedulers - 1;
-    const unsigned read_end =
-        base(last) + read_pitch + (saves_mass(last) ? CarryBlock::kMassBytes : 0);
-    const unsigned end = base(CarryBlock::kSchedulers);
-    return end > read_end ? end : read_end;
+    const unsigned read = CarryBlock::kOperandBase + 2 * CarryBlock::kReadTeams * read_pitch;
+    const unsigned fold = base(workers);
+    return fold > read ? fold : read;
   }
 
+  //: Two rank-private landings per team. Read and fold reuse the same allocation
+  //: after the worker phase join. The read image occupies the fold landing region.
   FSLA_ROUTE_FN constexpr unsigned landing(unsigned team, unsigned rank, bool reading) const {
-    const unsigned stride = reading ? read_pitch : fold_pitch;
-    return base(team) + (reading ? 0 : 2 * panel_bytes)
-           + rank * (stride / CarryBlock::kStreamWarps);
+    const auto index = team * CarryBlock::kStreamWarps + rank;
+    const unsigned start = reading ? CarryBlock::kOperandBase : CarryBlock::kPrefixBytes;
+    return start + index * (2 * (reading ? read_pitch : fold_pitch) / CarryBlock::kStreamWarps);
   }
 };
 
@@ -142,8 +138,7 @@ FSLA_ROUTE_FN constexpr CarryRoute deposit_route(unsigned v, unsigned fold, unsi
   return {v, f, r, n, workers, split, 0, banks, panel, fold_bytes, 0, 0};
 }
 
-//: Choose the longest register-fitting K band with room for both phases
-//: of every private team arena. The read drain reuses one rank's landing.
+//: Select the widest register-fitting band with room for both double-buffered read teams.
 template <int Depth, unsigned Share = CarryBlock::kQuarter>
 FSLA_ROUTE_FN constexpr CarryRoute carry_route(unsigned v, unsigned fold, unsigned read) {
   using Shape = CarryShapeLayout<Share>;

@@ -17,6 +17,21 @@ struct ReadLanding {
   //: FIXED by the five high bits of each byte in the packed origin word.
   static constexpr unsigned kOrigin = 0xf8f8f8f8u;
 
+  //: Aligned tile origins leave every varying digit bit disjoint.
+  //: The lowest high-nibble bit above the band offset sets the period.
+  template <int Levels>
+  __host__ __device__ static unsigned period(const MaskBox& box, unsigned read,
+                                             unsigned band_bits) {
+    unsigned varying = 0;
+    static_for<Levels>([&](auto i) {
+      const auto bits = (box.extent_shift >> (8 * i)) & 255;
+      const auto shift = (box.digit_shift >> (8 * i)) & 255;
+      varying |= (((1u << bits) - 1) & ~15u) << shift;
+    });
+    const unsigned changes = (varying | read) >> band_bits;
+    return changes ? changes & -changes : 1u;
+  }
+
   __host__ __device__ static constexpr unsigned encode(unsigned x, unsigned previous, bool first) {
     const bool same = ((x ^ previous) & 0xf0f0f0f0u) == 0;
     return (x & kOrigin) | ((!first && same) ? kResident : 0);
@@ -89,7 +104,7 @@ struct ReadProgram {
 #pragma unroll 1
     for (unsigned at = begin; at < end; at += Stripe::kRepeats) {
       ins.work.x = encode(Stripe::identity(tile, at, end));
-      writer.deliver(ids, ins, 1, 0, false, writer.lane);
+      writer.deliver<!Gradient>(ids, ins, 1, 0, false, writer.lane);
     }
   }
 
@@ -122,10 +137,10 @@ struct ReadProgram {
       const auto offset = local * Rows + 16 * packet;
       const auto length = ops::lane_broadcast(size, list);
       const auto ins = record(run, present);
-      writer.deliver(ids, ins, ops::bit_count(mask), IdStage::base(list, width) + offset,
-                     lane / Stripe::kPackets < Stripe::kCapacity
-                         && at + lane / Stripe::kPackets < total && offset < length,
-                     slot);
+      writer.deliver<!Gradient>(ids, ins, ops::bit_count(mask), IdStage::base(list, width) + offset,
+                                lane / Stripe::kPackets < Stripe::kCapacity
+                                    && at + lane / Stripe::kPackets < total && offset < length,
+                                slot);
     }
   }
 };

@@ -11,6 +11,8 @@ namespace fsla::carry_backward_plan::blackwell {
 using carry_plan::blackwell::Local;
 using carry_plan::blackwell::Placement;
 using carry_plan::blackwell::Reuse;
+using carry_plan::blackwell::kRemoteFoldBits;
+using carry_plan::blackwell::kRemoteReadBits;
 using carry::planning::Shape;
 using carry::planning::Probability;
 using carry::planning::exponent;
@@ -77,8 +79,8 @@ struct Price {
   }
 };
 
-//: Each octave holds all prefix sizes of one physical group. Each local
-//: contraction tests the deposit costs already resident in the first octave.
+//: Local contractions test the deposit costs in the first octave. Each
+//: distributed group uses only the lanes for its legal deposit prefix sizes.
 template <int Depth, int Share>
 __device__ __forceinline__ Placement descending(const Arguments& args, int lane,
                                                 const Probability& table, const Local& local) {
@@ -86,13 +88,17 @@ __device__ __forceinline__ Placement descending(const Arguments& args, int lane,
   const auto& source = args.source;
   const auto fold = local.read;
   const auto read = local.fold;
-  const int cut = lane / kPrefixes;
-  const int size = kSeedBits + lane % kPrefixes;
+  constexpr int kRemotePrefixes = kRemoteFoldBits - kSeedBits + 1;
+  constexpr int kCuts = (ops::kBallotLanes - kPrefixes) / kRemotePrefixes;
+  static_assert(plan::CarryBlock::kMaxCluster <= 1u << kCuts);
+  const auto remote_lane = static_cast<unsigned>(lane) - kPrefixes;
+  const int cut = lane < kPrefixes ? 0 : 1 + int(remote_lane / kRemotePrefixes);
+  const int size = kSeedBits + (cut ? int(remote_lane % kRemotePrefixes) : lane);
   const int fb = min(size, local.target);
-  const int remote_bits = int(Storage::kVolumeBits) + cut - min(size, 7);
-  const int rb = cut ? min(8, max(kSeedBits, remote_bits)) : fb;
+  const int remote_bits = int(Storage::kVolumeBits) + cut - size;
+  const int rb = cut ? min(kRemoteReadBits, max(kSeedBits, remote_bits)) : fb;
   bool allowed = cut == 0
-                 || ((1u << cut) <= args.capacity && size <= 7 && remote_bits == rb
+                 || ((1u << cut) <= args.capacity && remote_bits == rb
                      && local.target == int(Storage::kVolumeBits));
   Shape topology = 0;
   bool masked = false;
@@ -127,11 +133,11 @@ __device__ __forceinline__ Placement descending(const Arguments& args, int lane,
   const int tie = priority == best ? -key : INT_MIN;
   const int winning = ops::lane_max(tie);
   const int chosen = ops::lowest_set_raw(ops::lane_ballot(tie == winning));
-  const int shift = chosen / kPrefixes;
+  const int shift = ops::lane_broadcast(cut, chosen);
   const int pick = ops::lane_broadcast(which, chosen);
   const auto x = ops::lane_broadcast(ft, shift ? chosen : pick);
   const auto y = ops::lane_broadcast(rt, chosen);
-  const int bits = kSeedBits + chosen % kPrefixes;
+  const int bits = ops::lane_broadcast(size, chosen);
   const auto own_f =
       shift ? x | read.prefix<Depth>(y, int(Storage::kVolumeBits) - bits) : local.box;
   const auto own_r = shift ? y | fold.prefix<Depth>(x, bits - shift) : local.box;

@@ -11,6 +11,7 @@
 #include "carry_plan/api.cuh"
 #include "carry_plan/blackwell/launch.cuh"
 #include "common/arch_runtime.cuh"
+#include "common/carry/cluster_policy.cuh"
 #include "common/carry/operands.cuh"
 #include "common/select.cuh"
 #include "common/state_page.cuh"
@@ -33,22 +34,18 @@ unsigned cluster_width(const plan::CarryCall& call, std::int64_t writers, int sm
   const auto per_writer = call.boxes_per_writer();
   const auto boxes = static_cast<unsigned>(writers * per_writer);
   const auto blocks = std::int64_t{boxes} * call.slices();
-  const auto waves = (blocks + sms - 1) / sms;
   unsigned chosen = 1;
   const auto arm = call.arm;
   arm_switch<CarryArmSet>({arm.levels, arm.share, arm.window, 0}, [&](auto key) {
     using Row = decltype(key);
-    for (unsigned width = plan::CarryBlock::kMaxCluster; width > 1; width /= 2) {
-      if (per_writer % width) continue;
-      int resident = 0;
-      FSLA_CUDA_CHECK(
-          (blackwell::capacity<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(
-              boxes, call.slices(), width, &resident)));
-      if (resident > 0 && waves * resident * width >= blocks) {
-        chosen = width;
-        break;
-      }
-    }
+    chosen = physical_cluster(
+        blocks, per_writer, sms, plan::CarryBlock::kMaxCluster, [&](unsigned width) {
+          int resident = 0;
+          FSLA_CUDA_CHECK(
+              (blackwell::capacity<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(
+                  boxes, call.slices(), width, &resident)));
+          return resident;
+        });
   });
   return chosen;
 }

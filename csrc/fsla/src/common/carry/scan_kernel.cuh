@@ -7,6 +7,7 @@
 
 #include "common/carry/scan_worker.cuh"
 #include "carry/blackwell/state.cuh"
+#include "common/carry/cluster.cuh"
 #include "common/stamp_rows.cuh"
 #include "common/select.cuh"
 #include "common/smem_layout.cuh"
@@ -21,7 +22,7 @@ using carry::PageCursor;
 using carry::PhaseStream;
 using carry::DigitProjection;
 
-inline constexpr int kThreads = Layout::kWarps * ops::kBallotLanes;
+inline constexpr int kThreads = Layout::Scan::kWarps * ops::kBallotLanes;
 struct OperandStages;
 
 template <class Bt, unsigned Share>
@@ -186,48 +187,21 @@ __device__ __forceinline__ void scan(const Arguments& args, unsigned thread, uns
   if (!warp) ops::release_tensor<FoldTiles::kColumns>(arena.tensor);
 }
 
-//: Use the same launch shape for occupancy and execution.
-template <int Share>
-struct ClusterLaunch {
-  cudaLaunchAttribute attributes[2]{};
-  cudaLaunchConfig_t config{};
-
-  ClusterLaunch(unsigned boxes, unsigned slices, unsigned cluster) {
-    config.gridDim = dim3(boxes, slices);
-    config.blockDim = dim3(kThreads);
-    config.dynamicSmemBytes = CarryTiles<arch::BuildTag<arch::Build{arch::kArch}>, Share>::kBytes;
-    config.attrs = attributes;
-    if (cluster > 1) {
-      auto& dim = attributes[config.numAttrs++];
-      dim.id = cudaLaunchAttributeClusterDimension;
-      dim.val.clusterDim = {cluster, 1, 1};
-    }
-  }
-};
-
 template <int Share, class Kernel>
 cudaError_t capacity(Kernel kernel, unsigned boxes, unsigned slices, unsigned cluster,
                      int* resident) {
-  ClusterLaunch<Share> launch(boxes, slices, cluster);
-  const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                           launch.config.dynamicSmemBytes);
-  if (status != cudaSuccess) return status;
-  const auto occupancy = cudaOccupancyMaxActiveClusters(resident, kernel, &launch.config);
-  if (occupancy != cudaErrorInvalidClusterSize) return occupancy;
-  //: An unsupported candidate has no resident clusters. Consume only this
-  //: query's size error and propagate any other pending runtime failure.
-  *resident = 0;
-  const auto pending = cudaGetLastError();
-  return pending == cudaErrorInvalidClusterSize ? cudaSuccess : pending;
+  ClusterLaunch launch(boxes, slices, cluster, kThreads,
+                       CarryTiles<arch::BuildTag<arch::Build{arch::kArch}>, Share>::kBytes);
+  return launch.capacity(kernel, resident);
 }
 
 template <int Share, class Kernel, class Arguments>
 cudaError_t launch(Kernel kernel, const char* name, const Arguments& args, unsigned boxes,
                    unsigned slices, cudaStream_t stream) {
-  ClusterLaunch<Share> launch(boxes, slices, args.cluster);
+  ClusterLaunch launch(boxes, slices, args.cluster, kThreads,
+                       CarryTiles<arch::BuildTag<arch::Build{arch::kArch}>, Share>::kBytes);
   auto& config = launch.config;
-  const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                           config.dynamicSmemBytes);
+  const auto status = launch.configure(kernel);
   if (status != cudaSuccess) return status;
   auto& attribute = launch.attributes[config.numAttrs++];
   attribute.id = cudaLaunchAttributeProgrammaticStreamSerialization;
