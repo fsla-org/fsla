@@ -60,6 +60,93 @@ __device__ __forceinline__ void red_global_add_v4_f32(float* p, float x, float y
       : "memory");
 }
 
+//: A prefix of up to eight vectors, eight channels apart.
+template <unsigned Groups>
+__device__ __forceinline__ void red_global_add_segment(float* row, const float (&v)[4 * Groups],
+                                                       unsigned vectors) {
+  static_assert(Groups == 4 || Groups == 8);
+  if constexpr (Groups == 4) {
+    asm volatile(
+        "{\n"
+        "segment_%=: .branchtargets done_%=, s1_%=, s2_%=, s3_%=, s4_%=;\n"
+        "brx.idx %1, segment_%=;\n"
+        "s4_%=: red.global.add.noftz.v4.f32 [%0+96], {%14,%15,%16,%17};\n"
+        "s3_%=: red.global.add.noftz.v4.f32 [%0+64], {%10,%11,%12,%13};\n"
+        "s2_%=: red.global.add.noftz.v4.f32 [%0+32], {%6,%7,%8,%9};\n"
+        "s1_%=: red.global.add.noftz.v4.f32 [%0+0], {%2,%3,%4,%5};\n"
+        "done_%=: }"
+        :
+        : "l"(__cvta_generic_to_global(row)), "r"(vectors), "f"(v[0]), "f"(v[1]), "f"(v[2]),
+          "f"(v[3]), "f"(v[4]), "f"(v[5]), "f"(v[6]), "f"(v[7]), "f"(v[8]), "f"(v[9]), "f"(v[10]),
+          "f"(v[11]), "f"(v[12]), "f"(v[13]), "f"(v[14]), "f"(v[15])
+        : "memory");
+  } else {
+    asm volatile(
+        "{\n"
+        "segment_%=: .branchtargets done_%=, s1_%=, s2_%=, s3_%=, s4_%=, s5_%=, s6_%=, s7_%=, s8_%=;\n"
+        "brx.idx %1, segment_%=;\n"
+        "s8_%=: red.global.add.noftz.v4.f32 [%0+224], {%30,%31,%32,%33};\n"
+        "s7_%=: red.global.add.noftz.v4.f32 [%0+192], {%26,%27,%28,%29};\n"
+        "s6_%=: red.global.add.noftz.v4.f32 [%0+160], {%22,%23,%24,%25};\n"
+        "s5_%=: red.global.add.noftz.v4.f32 [%0+128], {%18,%19,%20,%21};\n"
+        "s4_%=: red.global.add.noftz.v4.f32 [%0+96], {%14,%15,%16,%17};\n"
+        "s3_%=: red.global.add.noftz.v4.f32 [%0+64], {%10,%11,%12,%13};\n"
+        "s2_%=: red.global.add.noftz.v4.f32 [%0+32], {%6,%7,%8,%9};\n"
+        "s1_%=: red.global.add.noftz.v4.f32 [%0+0], {%2,%3,%4,%5};\n"
+        "done_%=: }"
+        :
+        : "l"(__cvta_generic_to_global(row)), "r"(vectors), "f"(v[0]), "f"(v[1]), "f"(v[2]),
+          "f"(v[3]), "f"(v[4]), "f"(v[5]), "f"(v[6]), "f"(v[7]), "f"(v[8]), "f"(v[9]), "f"(v[10]),
+          "f"(v[11]), "f"(v[12]), "f"(v[13]), "f"(v[14]), "f"(v[15]), "f"(v[16]), "f"(v[17]),
+          "f"(v[18]), "f"(v[19]), "f"(v[20]), "f"(v[21]), "f"(v[22]), "f"(v[23]), "f"(v[24]),
+          "f"(v[25]), "f"(v[26]), "f"(v[27]), "f"(v[28]), "f"(v[29]), "f"(v[30]), "f"(v[31])
+        : "memory");
+  }
+}
+
+//: Four-bit membership. A full group issues one aligned vector. The other
+//: cases share suffixes and never touch an inactive scalar.
+__device__ __forceinline__ void red_global_add_masked4(float* p, unsigned bits, float x, float y,
+                                                       float z, float w) {
+  asm volatile(
+      "{\n"
+      "mask_%=: .branchtargets end_%=, m1_%=, m2_%=, m3_%=, m4_%=, m5_%=, m6_%=, m7_%=, m8_%=, m9_%=, m10_%=, m11_%=, m12_%=, m13_%=, m14_%=, m15_%=;\n"
+      "brx.idx %1, mask_%=;\n"
+      "m1_%=: red.global.add.noftz.f32 [%0+0], %2;\n"
+      "bra end_%=;\n"
+      "m2_%=: red.global.add.noftz.f32 [%0+4], %3;\n"
+      "bra end_%=;\n"
+      "m3_%=: red.global.add.noftz.f32 [%0+4], %3;\n"
+      "bra m1_%=;\n"
+      "m4_%=: red.global.add.noftz.f32 [%0+8], %4;\n"
+      "bra end_%=;\n"
+      "m5_%=: red.global.add.noftz.f32 [%0+8], %4;\n"
+      "bra m1_%=;\n"
+      "m6_%=: red.global.add.noftz.f32 [%0+8], %4;\n"
+      "bra m2_%=;\n"
+      "m7_%=: red.global.add.noftz.f32 [%0+8], %4;\n"
+      "bra m3_%=;\n"
+      "m8_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra end_%=;\n"
+      "m9_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m1_%=;\n"
+      "m10_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m2_%=;\n"
+      "m11_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m3_%=;\n"
+      "m12_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m4_%=;\n"
+      "m13_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m5_%=;\n"
+      "m14_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m6_%=;\n"
+      "m15_%=: red.global.add.noftz.v4.f32 [%0], {%2,%3,%4,%5};\n"
+      "end_%=: }"
+      :
+      : "l"(__cvta_generic_to_global(p)), "r"(bits), "f"(x), "f"(y), "f"(z), "f"(w)
+      : "memory");
+}
+
 //: At most two rows per lane. Each row has the same prefix of one to
 //: four vectors, spaced eight channels apart. An empty lane skips both.
 __host__ __device__ constexpr unsigned row_prefix_index(unsigned vectors, bool low, bool high) {

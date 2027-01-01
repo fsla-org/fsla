@@ -35,6 +35,15 @@ struct PhaseStream {
   }
 };
 
+//: Read the entry image before reusing its bytes in the same window.
+struct WindowPhases {
+  unsigned team, folders, fresh;
+
+  __host__ __device__ constexpr bool reads(unsigned window) const { return window >= fresh; }
+
+  __host__ __device__ constexpr bool folds() const { return team < folders; }
+};
+
 struct InstructionBatch {
   static constexpr unsigned kActions = plan::CarryBlock::kQuarter, kPackets = kActions;
   static constexpr unsigned kPacket = plan::CarryBlock::kPacket;

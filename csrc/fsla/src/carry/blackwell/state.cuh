@@ -13,8 +13,8 @@ struct StatePlane {
   std::uint64_t first;
   unsigned strides;
 
-  template <int Levels>
-  __device__ static StatePlane of(const ScheduleInputs& args, const MaskBox& box) {
+  template <int Levels, class Inputs>
+  __device__ static StatePlane of(const Inputs& args, const MaskBox& box) {
     unsigned origin = 0;
     static_for<Levels>([&](auto i) {
       origin |= ((box.origin >> (8 * i)) & 255) << ((args.storage_shift >> (8 * i)) & 255);
@@ -60,8 +60,8 @@ struct StatePlane {
     });
   }
 
-  template <bool Import, int Levels, unsigned Share>
-  __device__ void transfer(const ScheduleInputs& args, const StateOwner<Share>& owner,
+  template <bool Import, int Levels, unsigned Share, class Inputs, class Image>
+  __device__ void transfer(const Inputs& args, const StateOwner<Share, Image>& owner,
                            const StateMap& map, CarryPrefix& arena) const {
     const auto tensor = arena.tensor;
     const auto& shape = arena.route;

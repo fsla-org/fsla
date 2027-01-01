@@ -12,6 +12,7 @@ struct FoldProgram {
   FoldGeometry geometry;
   unsigned batch;
   uint4 origins;
+  unsigned term = 0;
 
   __host__ __device__ constexpr unsigned length(uint4 counts, unsigned rank) const {
     return rank < geometry.banks && geometry.banks * batch + rank < geometry.fragments
@@ -20,8 +21,12 @@ struct FoldProgram {
   }
 
   __host__ __device__ constexpr FoldRun run(uint4 counts, unsigned first, unsigned span) const {
-    return {batch, first, span, length(counts, 0) | (length(counts, 1) << 16),
-            length(counts, 2) | (length(counts, 3) << 16)};
+    return {batch,
+            first,
+            span,
+            length(counts, 0) | (length(counts, 1) << 16),
+            length(counts, 2) | (length(counts, 3) << 16),
+            term};
   }
 
   __device__ void emit(PageWriter& writer, const IdStage& ids, uint4 counts, unsigned origin,

@@ -33,9 +33,11 @@ does not rely on a density estimate.
 Grid X enumerates enclosing boxes within write batch-heads in fold traversal order,
 with the group rank varying fastest. Grid Y enumerates slices. The standalone planner and integrated carry
 both require the numerical grid to fit, including calls with no masks. The host checks
-physical cluster sizes four and two in descending order, restricted to divisors of
-the boxes per writer. Use the largest whose occupancy on the compiled numerical
-arm does not increase the estimated number of waves over a local launch. Use
+physical cluster sizes 16, 8, 4 and 2 in descending order, restricted to divisors of
+the boxes per writer. For a grid of B blocks and M SMs, the local wave count is
+ceil(B/M). A width C with R resident clusters on the compiled numerical arm
+requires ceil(B/(R × C)) waves. Choose the largest width with positive residency
+whose wave count is at most 1.25 times the local count, including equality. Use
 one when no candidate qualifies or all mask planes are absent. Both prepared and
 integrated calls derive the same launch envelope. Only the device selects the
 logical subgroup from the available powers of two.
@@ -107,23 +109,22 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
    groups and smaller fold tiles. Distributed groups require full boxes.
 5. **Divide storage.** Keep boxes and tiles fixed. With fragment width Nf and B = 128/S,
    use B full banks and compute the interval count ceil(V/(B × Nf)).
-   Use two groups per phase for fewer than four intervals, and four groups per
-   phase otherwise. Store this count W in the shared route. Even one interval uses
-   the two-group mode. Assign min(W,128/S) read result shards among the workers.
-   Empty masks do not change the assignment.
+   Use two fold groups for fewer than four intervals, four otherwise. Assign
+   intervals round-robin over those groups. Distribute read stripes across four producer
+   streams. Two teams each consume two streams and keep a private accumulator.
    Project max(8,Nf × B/4) fold digits for 16 rows per rank. An explicit two-rank
    bank projects twice that span for eight rows. Split at max(8, span/2).
-   Retain two delivery slots per stream, two fold operand stages and one read
-   operand stage. Fit the widest legal read band after accounting for the
-   mode's storage and register limits. Concurrent groups have separate arenas.
-   Sequential groups share their arena across phases and preserve live mass
-   outside the read landing. See the [implementation guide](../../../guides/blackwell/carry.md).
+   Fold uses the retired image for its two digit landings per rank. Size two
+   equal operand batches against the remaining shared and tensor capacities.
+   Independently fit the widest legal read band with two digit landings
+   per team. The direct drain needs no transpose storage. The two phases share the same allocation. See the
+   [implementation guide](../../../guides/blackwell/carry.md).
 
 The records start at the workspace base in writer order. Each contains four 16-bit fold extents at
 byte 0 and four 16-bit read extents at byte 8 for the two boxes. The fold and read traversals at 16
 and 28 each contain four 16-bit tile extents and four byte indices. The logical group size is at 40.
-The twelve unsigned words at byte 48 give box, fold and read volumes, fragment width, workers per
-phase, fold split width, read band, banks per fold interval, bytes per panel, fold and read raw
+The twelve unsigned words at byte 48 give box, fold and read volumes, fragment width, active fold
+groups, fold split width, read band, banks per fold interval, bytes per panel, fold and read raw
 pitches and the exclusive end byte. Ignore unused levels and padding.
 
 Place each supplied plane in argument order after the records. Each writer reserves

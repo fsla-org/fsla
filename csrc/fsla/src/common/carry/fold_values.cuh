@@ -63,7 +63,8 @@ struct FoldValues {
   };
 
   //: @region fold_values
-  __device__ static FoldValues fetch(const Rows& rows, FoldPacket packet) {
+  template <class Product>
+  __device__ static FoldValues fetch(const Rows& rows, FoldPacket packet, Product product_at) {
     const unsigned even = packet.pair & 65535, odd = packet.pair >> 16;
     const auto address = [&](unsigned id) {
       return ops::gather_wide_here(rows.base, rows.first + id * rows.heads, rows.stride);
@@ -74,15 +75,39 @@ struct FoldValues {
     const bool live = rows.scale < packet.count;
     const unsigned id = (rows.scale & 1) ? odd : even;
     const auto offset = rows.origin + id;
-    const auto* scale =
-        static_cast<const unsigned*>(ops::gather_wide_here(rows.products, offset, 4u));
-
-    const unsigned product = ops::load_global_u32_if(scale, live, 0);
+    const auto product = product_at(rows.products, offset, live);
     const bool x = rows.value < packet.count;
     const bool y = rows.value + 1 < packet.count;
     const auto lo = ops::load_global_vector_if(a, x);
     const auto hi = ops::load_global_vector_if(b, y);
-    return {lo, hi, __uint_as_float(product), PacketRows::coordinate(rows.origin, id, live)};
+    return {lo, hi, product, PacketRows::coordinate(rows.origin, id, live)};
+  }
+
+  //: A reverse packet carries writer-major FP32 seeds. Keep the channel
+  //: owner and the transpose identical to the BF16 forward path.
+  template <class Product>
+  __device__ static FoldValues seeds(const Rows& rows, FoldPacket packet, Product product_at,
+                                     const float* dn, unsigned part) {
+    const auto lane = ops::lane_index();
+    const auto channels = rows.stride / 2;
+    const auto slot = FoldLane::at(lane, part, channels);
+    const auto even = packet.pair & 65535u;
+    const auto odd = packet.pair >> 16;
+    const auto id = (rows.scale & 1) ? odd : even;
+    const bool live = rows.scale < packet.count;
+    const auto product = product_at(rows.products, rows.origin + id, live);
+    const auto load = [&](unsigned y, bool ok) {
+      const auto* base = dn + std::uint64_t{rows.first + (ok ? y : 0)} * channels + slot.column;
+      const auto a = ops::load_global_vector_if(base, ok);
+      const auto b = ops::load_global_vector_if(base + 4, ok);
+      return make_uint4(ops::pack_bf16x2(__uint_as_float(a.x), __uint_as_float(a.y)),
+                        ops::pack_bf16x2(__uint_as_float(a.z), __uint_as_float(a.w)),
+                        ops::pack_bf16x2(__uint_as_float(b.x), __uint_as_float(b.y)),
+                        ops::pack_bf16x2(__uint_as_float(b.z), __uint_as_float(b.w)));
+    };
+    const auto lo = load(even, rows.value < packet.count);
+    const auto hi = load(odd, rows.value + 1 < packet.count);
+    return {lo, hi, product, PacketRows::coordinate(rows.origin, id, live)};
   }
 
   __device__ void transpose() {

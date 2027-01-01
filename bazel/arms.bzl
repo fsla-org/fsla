@@ -32,7 +32,7 @@ load("//bazel/private:common.bzl", "rows_file", "tree_transition")
 
 #: THE KERNELS A BUILD SHIPS AN IMPLEMENTATION OF, each `kernel_arms`'d in `csrc/fsla/BUILD.bazel` with its declaration beside its
 #: implementation (`csrc/fsla/src/<kernel>/<family>/`): the build rules read this list and no other.
-KERNELS = ["carry", "carry_plan", "decode", "intra", "produce_decode", "produce_prefill", "readout", "readout_backward"]
+KERNELS = ["carry", "carry_backward_plan", "carry_backward_read", "carry_backward_write", "carry_plan", "decode", "intra", "produce_decode", "produce_prefill", "readout", "readout_backward"]
 
 #: THE MATCHERS THE BUILD HOLDS, each with the kernel registries whose descriptors it reads (`hardware/kernels/<kernel>`,
 #: docs/specs/interface/descriptors.md): `arms_gen` evaluates

@@ -71,10 +71,9 @@ struct ReadImage {
   }
 };
 
-template <unsigned Share>
+template <unsigned Share, class Image = ReadImage<Share>>
 struct StateOwner {
   using Shape = plan::CarryShapeLayout<Share>;
-  using Image = ReadImage<Share>;
   static constexpr unsigned kBanks = Shape::kBanks;
   unsigned team, rank, lane, slice;
 
@@ -82,41 +81,6 @@ struct StateOwner {
 
   __device__ unsigned mass(unsigned tensor) const {
     return base(tensor) + FoldTiles::mass_column(team);
-  }
-
-  //: Each rank saves two contiguous vectors per lane outside its read landing.
-  __device__ ops::SmemAddr backup(CarryPrefix& arena, const plan::CarryRoute& route) const {
-    const unsigned row = rank * ops::kBallotLanes + lane;
-    return ops::smem_addr(&arena) + route.base(team) + route.read_pitch + sizeof(uint4) * row;
-  }
-
-  static constexpr unsigned kHalf = Layout::kMassBytes / 2;
-
-  __device__ void restore_mass(CarryPrefix& arena, const plan::CarryRoute& route) const {
-    if (Shape::kParts > 1 || slice || !route.saves_mass(team)) return;
-    const auto src = backup(arena, route);
-    const auto lo = ops::load_shared_v4(src);
-    const auto hi = ops::load_shared_v4(src + kHalf);
-    const ops::TensorWords8 bits{lo.x, lo.y, lo.z, lo.w, hi.x, hi.y, hi.z, hi.w};
-    ops::write_tensor_words({mass(arena.tensor)}, bits);
-    ops::tensor_writes_done();
-  }
-
-  //: The last sequential read partial reuses columns 480..487. Save
-  //: the new, unrounded state after fold, never the preceding image.
-  __device__ void save_mass(CarryPrefix& arena, const plan::CarryRoute& route) const {
-    if (slice || !route.saves_mass(team)) return;
-    const auto bits = ops::read_tensor_octet({mass(arena.tensor)});
-    const auto dst = backup(arena, route);
-    ops::tensor_reads_done();
-    static_for<2>([&](auto j) {
-      const auto* v = bits.values + 4 * j;
-      ops::store_shared_u128_if(dst + j * kHalf,
-                                make_uint4(__float_as_uint(v[0]), __float_as_uint(v[1]),
-                                           __float_as_uint(v[2]), __float_as_uint(v[3])),
-                                true);
-    });
-    ops::before_tensor_handoff();
   }
 
   __device__ ops::TensorOctet capture_mass(unsigned tensor, unsigned n) const {
@@ -135,9 +99,13 @@ struct StateOwner {
 
   __device__ void publish_mass(unsigned table, unsigned x, unsigned value, bool distributed,
                                bool live) const {
-    const auto index = x & (Shape::kVolume - 1);
+    const auto index = live ? x : 0u;
     const auto addr =
         ops::load_shared_u32_if(table + sizeof(uint2) * Shape::kVolume + index * 4, true);
+    if constexpr (!std::is_same_v<Image, ReadImage<Share>>) {
+      Image::publish_mass(table, index, addr, value << 16, distributed, live);
+      return;
+    }
     const auto data = make_uint4(value, 0, 0, 0);
     if (distributed) {
       const auto ready = ops::load_shared_u32_if(table + index * 8 + 4, true);
@@ -147,7 +115,7 @@ struct StateOwner {
   }
 
   //: @region image_publication
-  __device__ void publish(CarryPrefix& arena, plan::CarryRoute route) const {
+  __device__ void publish_values(CarryPrefix& arena, plan::CarryRoute route) const {
     const bool distributed = ops::lane_all(arena.publication.group > 1);
     const unsigned n = route.fragment;
     const auto table = ops::smem_addr(&arena) + Image::kTable;
@@ -187,6 +155,13 @@ struct StateOwner {
         }
       }
     }
+  }
+
+  __device__ void publish(CarryPrefix& arena, plan::CarryRoute route) const {
+    publish_values(arena, route);
+    const bool distributed = ops::lane_all(arena.publication.group > 1);
+    const unsigned n = route.fragment;
+    const auto table = ops::smem_addr(&arena) + Image::kTable;
     const auto m = capture_mass(arena.tensor, n);
     //: At N128 the row is the leaf offset and each bank owns a column.
     //: Smaller fragments use the packed selector rows and two output columns.

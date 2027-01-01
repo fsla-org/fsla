@@ -1,33 +1,77 @@
-"""Prepared backward entry. Timing refuses until its descriptor is served."""
+"""Backward carry planner and independent read and write geometry checks."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
 load("//bazel:defs.bzl", "tree_part")
-load("//bazel:measurements.bzl", "kernel_time")
+load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
-load("//csrc/fsla:src.bzl", "header_selfcheck")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 load("//measure:backward.bzl", "BACKWARD_CLIMB", "BACKWARD_ORACLE", "BACKWARD_TIMING")
 
 package(default_visibility = ["//:__subpackages__"])
 
+exports_files(glob(["*.cuh", "*.cu"]), visibility = ["//:__subpackages__"])
+
+#: Sources used for the kernel inventory and inspection.
 filegroup(
     name = "sources",
-    srcs = ["api.cuh"],
+    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
 )
 
+#: Headers exposed to translation units through the shared include root.
 filegroup(
     name = "headers",
-    srcs = ["api.cuh"],
+    srcs = glob(["*.h", "*.cuh"], allow_empty = True),
 )
 
+#: Only CUDA headers take the double-include check.
 filegroup(
     name = "cuh",
-    srcs = ["api.cuh"],
+    srcs = glob(["*.cuh"]),
 )
 
+#: Compile each CUDA header independently.
 header_selfcheck(
     name = "header_selfcheck",
     directory = package_name().removeprefix("csrc/fsla/src/"),
-    headers = ["api.cuh"],
+    headers = glob(["*.cuh"]),
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
+
+#: The host dispatch unit selects from the generated arms.
+cuda_src_units(
+    name = "units",
+    srcs = ["carry_backward_plan.cu"],
+)
+
+kernel_checks(
+    name = "check",
+    kernel = "carry_backward_plan",
+    allow = [
+        allow(
+            "loop_convergence",
+            8,
+            "Two read term groups, the writer probability row and lane-zero record stores each guard and rejoin once.",
+            where = {"levels": [1, 2, 3]},
+        ),
+        allow(
+            "loop_convergence",
+            10,
+            "The four-level width load adds one guard and join to the three probability groups and record stores.",
+            where = {"levels": [4]},
+        ),
+        allow(
+            "load_in_trip",
+            2,
+            "The full and tail strip refills each move one loaded word at the back edge. Only the next strip or drain transposes it.",
+        ),
+    ],
+    sources = [":sources", "//csrc/fsla/src/carry_backward_plan/blackwell:sources"],
+    units = [":units"],
 )
 
 #: The read consumer uses the canonical labels. The write consumer reverses the lists.
@@ -37,6 +81,7 @@ kernel_time(
     arm = "kernel_carry_backward_plan",
     cells = BACKWARD_TIMING,
     climb_cells = BACKWARD_CLIMB,
+    requires = [":check.passed"],
 )
 
 kernel_oracle(
@@ -46,9 +91,7 @@ kernel_oracle(
     arms = [
         arm(
             cell,
-            owed = "carry_backward_plan has no numerical arm yet",
-            raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_plan",
-            timeout_s = 120,
+            timeout_s = 10,
         )
         for cell in BACKWARD_ORACLE
     ],
@@ -61,6 +104,7 @@ kernel_time(
     arm = "kernel_carry_backward_plan_write",
     cells = BACKWARD_TIMING,
     climb_cells = BACKWARD_CLIMB,
+    requires = [":check.passed"],
 )
 
 kernel_oracle(
@@ -70,16 +114,57 @@ kernel_oracle(
     arms = [
         arm(
             cell,
-            owed = "carry_backward_plan has no numerical arm yet",
-            raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_plan",
-            timeout_s = 120,
+            timeout_s = 10,
         )
         for cell in BACKWARD_ORACLE
     ],
     data = ["//csrc/fsla/src/carry_backward_plan/tests:oracle_pair"],
 )
 
-tree_part(
-    name = "tracked",
-    files = TRACKED[package_name()],
+kernel_inspect(
+    name = "inspect",
+    visibility = ["//:__subpackages__"],
+    arm = "kernel_carry_backward_plan",
+    cells = BACKWARD_TIMING,
+    package = package_name(),
+)
+
+kernel_inspect(
+    name = "inspect_write",
+    visibility = ["//:__subpackages__"],
+    arm = "kernel_carry_backward_plan_write",
+    cells = BACKWARD_TIMING,
+    package = package_name(),
+)
+
+kernel_sanitize(
+    name = "sanitize",
+    timeout = "short",
+    tests = ["csrc/fsla/src/carry_backward_plan/tests/test_plan.py::test_one_cta_projection"],
+)
+
+kernel_obligations(
+    kernel = "carry_backward_plan_kernel",
+    oracle = "csrc/fsla/src/carry_backward_plan/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/carry_backward_plan:sanitize",
+    phases = {"exempt": "one cooperative launch without phase stamps"},
+    manifest = "//csrc/fsla/src/carry_backward_plan:check",
+    time = "//csrc/fsla/src/carry_backward_plan:time",
+    stored = {"owed": "no backward planner timing in the data pin"},
+    floor = {"owed": "no backward planner instruction stream in the data pin"},
+    unit = "csrc/fsla/src/carry_backward_plan/tests/test_plan.py",
+    integration = "tests/integration/test_backward_entries.py::test_planner_coverage_and_consumer",
+    first_run = "unit",
+    layout = "csrc/fsla/src/carry_backward_plan/tests/test_plan.py::test_plan_record_round_trip",
+)
+
+kernel_lint(
+    name = "lint",
+    package = package_name(),
+    data = [
+        ":tracked",
+        "//csrc/fsla/src/carry_backward_plan/blackwell:tracked",
+        "//:.clang-format",
+        "//tools/lint:tracked",
+    ],
 )

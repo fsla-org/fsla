@@ -3,7 +3,7 @@
 {"pinned_at": "8e3e028728d4", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/produce_decode/blackwell/decode_stamps.h"}
 {"pinned_at": "8e3e028728d4", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/produce_decode/blackwell/produce_decode_arm.cuh"}
 {"pinned_at": "68589c4397c6", "reviewed": true, "sha256": "bef8d546cfc9eb2a", "target": "docs/guides/bank-conflicts.md#the-bank-model"}
-{"pinned_at": "b80071940c4e", "reviewed": true, "sha256": "270b22b8124597e5", "target": "docs/guides/pipelining.md#sharing-a-resource"}
+{"pinned_at": "732b957c3714", "reviewed": true, "sha256": "2d79bfab00705657", "target": "docs/guides/pipelining.md#sharing-a-resource"}
 {"pinned_at": "b80071940c4e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/prefill-backward.md"}
 {"pinned_at": "e5863e78ce15", "reviewed": true, "sha256": "e4082678bf73ba61", "target": "docs/specs/kernels/prefill-backward.md#support-and-precision"}
 {"pinned_at": "d3c0ff706382", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/producer/blackwell.md"}

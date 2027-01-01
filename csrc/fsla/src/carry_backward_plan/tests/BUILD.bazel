@@ -2,6 +2,35 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "cpu_test", "device_test")
+
+package(default_visibility = ["//:__subpackages__"])
+
+exports_files(glob(["*.py"]), visibility = ["//:__subpackages__"])
+
+_DATA = [
+    ":oracle_pair",
+    "//fsla/ops:backward",
+    "//fsla/ops:carry_plan",
+    "//fsla/ops:descriptor",
+    "//fsla/operands:masks",
+    "//fsla:topology",
+    "//:pyproject.toml",
+    "//tests:conftest.py",
+    "//tests/oracle:tolerances.py",
+]
+
+cpu_test(
+    name = "test_plan",
+    data = _DATA + ["//tests:carry_backward_plan_probe"],
+)
+
+device_test(
+    name = "test_plan_device",
+    file = "test_plan",
+    data = _DATA + ["//:library"],
+    timeout = "short",
+)
 
 filegroup(
     name = "oracle_pair",

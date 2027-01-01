@@ -27,6 +27,21 @@ struct ImageCredit {
     if (count > 1) ops::mbar_expect_bytes(ops::smem_addr(&image.ready), {image_bytes});
   }
 
+  //: Forward publishes into retired fold storage. A receiver grants each
+  //: sender permission after the worker join, even for the first image.
+  __device__ void admit(unsigned visit, bool leader, unsigned lane, unsigned bytes) {
+    const auto count = ops::warp_uniform(group);
+    if (count == 1) return;
+    const auto free = ops::smem_addr(&image.free);
+    if (leader) {
+      if (visit) ops::mbar_expect_bytes_if(ops::smem_addr(&image.ready), {bytes}, lane == 0);
+      ops::warp_sync();
+      const auto peer = first_peer + (lane & (count - 1));
+      ops::mbar_arrive_peer_if(ops::peer_addr(free, peer), lane < count);
+    }
+    ops::mbar_wait_cluster(free, visit & 1);
+  }
+
   __device__ void reserve(unsigned version) {
     ops::mbar_wait_cluster(ops::smem_addr(&image.free), version ^ 1);
   }

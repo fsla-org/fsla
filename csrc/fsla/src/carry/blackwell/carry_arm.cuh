@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // The resident Blackwell carry CTA (docs/specs/kernels/carry/blackwell.md).
 #pragma once
+#include "common/atoms/registers.cuh"
 
 #include <cuda_runtime.h>
 
 #include "carry/blackwell/launch.cuh"
 #include "carry/blackwell/worker.cuh"
 #include "carry/blackwell/state.cuh"
+#include "common/carry/cluster.cuh"
 #include "common/stamp_rows.cuh"
 #include "common/select.cuh"
 #include "common/smem_layout.cuh"
@@ -15,7 +17,8 @@
 
 namespace fsla::carry::blackwell {
 
-inline constexpr int kThreads = Layout::kWarps * ops::kBallotLanes;
+using Forward = plan::CarryBlock::Forward;
+inline constexpr int kThreads = Forward::kWarps * ops::kBallotLanes;
 struct OperandStages;
 
 template <class Bt>
@@ -44,11 +47,15 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   static_assert(Tiles::template offset<WorkerScratch>() == Layout::kFixedBytes);
   static_assert(Tiles::template offset<OperandStages>() == Layout::kOperandBase);
   auto* scratch = Tiles::template get<WorkerScratch>();
-  arena.ring.initialize(scratch, thread);
+  arena.ring.initialize(scratch, thread, Forward::kTeamWarps);
   if (thread < Layout::kSchedulers) arena.stage[thread].initialize();
-  if constexpr (Shape::kPartialSlots < Layout::kSchedulers) {
-    if (thread < kTurnPairs) arena.turns[thread].initialize();
+  if (thread < Forward::kRoleWarps) {
+    auto& e = service_edges(arena, thread / Layout::kStreamWarps, thread % Layout::kStreamWarps);
+    static_for<6>([&](auto i) { e.raw[i].initialize(1, 1); });
+    static_for<2>([&](auto i) { e.scale[i].initialize(1, 1); });
   }
+  if (thread < Layout::kReadTeams * Layout::kStreamWarps)
+    arena.readers[thread / Layout::kStreamWarps].initialize(thread % Layout::kStreamWarps);
 
   ops::dependency_wait();
   ops::rendezvous();
@@ -63,10 +70,10 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   if (!thread) {
     const unsigned group = windows > fresh ? record.group : 1u;
     arena.publication.initialize(group, blockIdx.x & (args.cluster - group), Shape::kImageBytes,
-                                 record.route.workers);
+                                 Layout::kSchedulers);
   }
   ops::mbar_init_fence();
-  if (warp >= Layout::kSchedulers) {
+  if (warp < Forward::kDigits && warp >= Layout::kSchedulers) {
     const unsigned worker = warp - Layout::kSchedulers;
     FoldTiles::clear(arena.tensor, worker / Layout::kStreamWarps, worker % Layout::kStreamWarps);
   }
@@ -82,7 +89,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
     selectors[FoldTiles::kSelectors / 2 + thread] = (thread % 8 == col) ? 0x3f80 : 0;
   }
   ops::async_fence();
-  if (thread < Layout::kWorkers) {
+  if (thread < Forward::kRoleWarps) {
     const unsigned team = thread / Layout::kStreamWarps;
     const unsigned rank = thread % Layout::kStreamWarps;
     Worker<Levels, Share>::prepare(arena, scratch[team], geometry, team, rank);
@@ -127,7 +134,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
     arena.descriptors[thread] =
         ReadImage<Share>::seed(thread, segment)
         + ops::MatrixDescriptor::local_line(ops::smem_addr(&arena) + Layout::kPrefixBytes);
-  if (warp >= Layout::kSchedulers && windows > fresh) {
+  if (warp < Forward::kDigits && warp >= Layout::kSchedulers && windows > fresh) {
     const auto map = arena.mapping;
     const unsigned local = blockIdx.x & (arena.publication.group - 1);
     const unsigned x = thread - Layout::kSchedulers * ops::kBallotLanes;
@@ -145,40 +152,51 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
     port.flip = ops::taken_here(port.flip);
     return port;
   };
-  if (warp < Layout::kSchedulers) {
-    Scheduler scheduler{arena, {page(warp), warp, lane}};
-    const auto workers = ops::warp_uniform(route.workers);
-    const auto stream = PhaseStream::of(warp, workers, fresh);
-#pragma unroll 1
-    for (unsigned phase = stream.first; phase < 2 * windows; phase = stream.next(phase, fresh))
-      scheduler.phase<Levels>(args, geometry, phase, stream.local, workers);
-  } else {
-    const unsigned worker = warp - Layout::kSchedulers;
-    Worker<Levels, Share> service{arena,
-                                  scratch[worker / Layout::kStreamWarps],
-                                  worker / Layout::kStreamWarps,
-                                  worker % Layout::kStreamWarps,
-                                  lane,
-                                  blockIdx.y,
-                                  args,
-                                  ops::elect_issuer(),
-                                  page(worker / Layout::kStreamWarps)};
-    const StateOwner<Share> owner{service.team, service.rank, lane, blockIdx.y};
+  const auto serve = [&](auto role) {
+    constexpr auto R = decltype(role)::value;
+    const unsigned physical = (warp - Layout::kSchedulers) / Layout::kStreamWarps;
+    const unsigned team = physical % Layout::kReadTeams;
+    Worker<Levels, Share> service{arena,  scratch[team], team, warp % Layout::kStreamWarps,
+                                  lane,   blockIdx.y,    args, ops::elect_issuer(),
+                                  scratch};
+    const StateOwner<Share> owner{physical, service.rank, lane, blockIdx.y};
     const auto state = [&](auto input) {
       auto plane = StatePlane::of<Levels>(args, arena.traversal[0]);
       plane.template transfer<decltype(input)::value, Levels>(args, owner, arena.mapping, arena);
     };
     if (args.entry) {
-      state(std::true_type{});
-      ops::rendezvous_group(9 + service.team, 128);
+      if constexpr (R != Role::kDigits) state(std::true_type{});
+      service.join_workers();
       ops::after_tensor_handoff();
     }
-    service.run(windows, fresh);
-    if (args.exit) {
-      //: The helper exports its original partition after the final update.
-      if (route.concurrent()) service.join_publishers();
-      ops::after_tensor_handoff();
-      state(std::false_type{});
+    service.template run<R>(windows, fresh, physical);
+    if constexpr (R != Role::kDigits) {
+      if (args.exit) {
+        ops::after_tensor_handoff();
+        state(std::false_type{});
+      }
+    }
+  };
+  // The two value and two expansion groups also own state I/O. The
+  // two digit groups only participate in its phase joins.
+  if (warp >= Forward::kDigits) {
+    ops::registers_down<Forward::kDigitGrant>();
+    serve(std::integral_constant<Role, Role::kDigits>{});
+  } else if (warp >= Forward::kValues && warp < Forward::kExpand) {
+    ops::registers_down<Forward::kValueGrant>();
+    serve(std::integral_constant<Role, Role::kValues>{});
+  } else if (warp >= Forward::kExpand) {
+    ops::registers_up<Forward::kComputeGrant>();
+    serve(std::integral_constant<Role, Role::kExpand>{});
+  } else {
+    ops::registers_up<Forward::kComputeGrant>();
+    Scheduler scheduler{arena, {page(warp), warp, lane}};
+    const WindowPhases phases{warp, unsigned(ops::warp_uniform(route.workers)), fresh};
+    const auto step = phases.folds() ? 1u : 2u;
+#pragma unroll 1
+    for (unsigned visit = step * fresh; visit < 2 * windows; visit += step) {
+      const auto width = visit & 1 ? phases.folders : Layout::kSchedulers;
+      scheduler.phase<Levels>(args, geometry, visit ^ 1, warp, width);
     }
   }
   //: @region exit
@@ -189,48 +207,22 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   if (!warp) ops::release_tensor<FoldTiles::kColumns>(arena.tensor);
 }
 
-//: Use the same launch shape for occupancy and execution.
-struct ClusterLaunch {
-  cudaLaunchAttribute attributes[2]{};
-  cudaLaunchConfig_t config{};
-
-  ClusterLaunch(unsigned boxes, unsigned slices, unsigned cluster) {
-    config.gridDim = dim3(boxes, slices);
-    config.blockDim = dim3(kThreads);
-    config.dynamicSmemBytes = CarryTiles<arch::BuildTag<arch::Build{arch::kArch}>>::kBytes;
-    config.attrs = attributes;
-    if (cluster > 1) {
-      auto& dim = attributes[config.numAttrs++];
-      dim.id = cudaLaunchAttributeClusterDimension;
-      dim.val.clusterDim = {cluster, 1, 1};
-    }
-  }
-};
-
 template <int Depth, int Share, int Window, int Stamp>
 cudaError_t capacity(unsigned boxes, unsigned slices, unsigned cluster, int* resident) {
   constexpr auto kernel = carry_kernel<arch::kArch, Depth, Share, Window, Stamp>;
-  ClusterLaunch launch(boxes, slices, cluster);
-  const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                           launch.config.dynamicSmemBytes);
-  if (status != cudaSuccess) return status;
-  const auto occupancy = cudaOccupancyMaxActiveClusters(resident, kernel, &launch.config);
-  if (occupancy != cudaErrorInvalidClusterSize) return occupancy;
-  //: An unsupported candidate has no resident clusters. Consume only this
-  //: query's size error and propagate any other pending runtime failure.
-  *resident = 0;
-  const auto pending = cudaGetLastError();
-  return pending == cudaErrorInvalidClusterSize ? cudaSuccess : pending;
+  ClusterLaunch launch(boxes, slices, cluster, kThreads,
+                       CarryTiles<arch::BuildTag<arch::Build{arch::kArch}>>::kBytes);
+  return launch.capacity(kernel, resident);
 }
 
 template <int Depth, int Share, int Window, int Stamp>
 cudaError_t launch(const ScheduleInputs& args, unsigned boxes, unsigned slices, bool dependent,
                    cudaStream_t stream) {
   constexpr auto kernel = carry_kernel<arch::kArch, Depth, Share, Window, Stamp>;
-  ClusterLaunch launch(boxes, slices, args.cluster);
+  ClusterLaunch launch(boxes, slices, args.cluster, kThreads,
+                       CarryTiles<arch::BuildTag<arch::Build{arch::kArch}>>::kBytes);
   auto& config = launch.config;
-  const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                           config.dynamicSmemBytes);
+  const auto status = launch.configure(kernel);
   if (status != cudaSuccess) return status;
   auto& attribute = launch.attributes[config.numAttrs++];
   attribute.id = cudaLaunchAttributeProgrammaticStreamSerialization;
