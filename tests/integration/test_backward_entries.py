@@ -28,9 +28,9 @@ PAIRS = (readout_backward, carry_backward_read, carry_backward_write, intra_back
 CELL = "layer-w.entmax2.softmax-r.tied.entmax2-r.softmax.softmax-r.entmax2.tied-4x5-T40-w96-b3-q3-dv32-h2-s7"
 
 
-def _uniform_saves(x, routing, weights, *, lo, whole_tiles):
+def _uniform_saves(x, routing, weights, *, save_for_backward, whole_tiles):
     """Zero route weights and biases give uniform activations, exact unit digits."""
-    assert lo and whole_tiles
+    assert save_for_backward and whole_tiles
     routes, values, masks, density = produce_prefill(x, routing, weights, whole_tiles=True)
     b, t, h, _ = values.shape
     gains = torch.zeros(b, h, routing.gain_columns, t)
