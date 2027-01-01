@@ -204,7 +204,12 @@ segment. One ready handoff covers all its stores. One completion after the
 last MMA releases the whole input. Clear the accumulator only at the start
 of a stripe. Keep read and fold generations independent across windows.
 
-The digit and expansion ranks use an independent ring per phase and rank.
+Within a fold team, one digit rank supplies each group of expansion ranks
+whose transfer requests are provably identical for the whole call. Matching
+requires the same ordered rows, validity and aligned digit panels at every
+visit. Unproven matches use private rings. All readers return the raw credit
+after capture. Scale slots, coefficient destinations and arithmetic stay
+rank-local. Readout keeps one raw ring per rank.
 Only real transfers advance their cursors. The expander releases a landing
 after capturing its final dependent bytes. Readout retains the aligned
 outside rows in registers until a new transfer replaces them. An input

@@ -39,7 +39,10 @@ panels they occupy distinct substeps. Select the mass result at column twice the
 plus the half. Both scans use the [forward team layout](carry.md#storage-and-register-grants).
 Each page has twelve readers. Alternate the two producer streams until one closes.
 Drain the other and retain their independent page parities across phase boundaries.
-Use the same raw, scale and tensor credits for each direction. Deposit ownership
+Use the same raw, scale and tensor credits for each direction. FoldSupply
+checks the writer masks and stored length for ascending deposits. Descending
+deposits use all read-term masks and the logical length. Bind a shared
+landing only when the match holds across every term. Deposit ownership
 depends on destination, so every term updates its interval through the same thread.
 
 ## Reverse prefix comparison

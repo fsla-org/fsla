@@ -46,9 +46,13 @@ def _terms(made):
     return dn, dd, dw, dv
 
 
-def _segment(widths, channels, terms, logical, *, sparse=False):
+def _segment(widths, channels, terms, logical, *, sparse=False, dense_reads=False):
     made = _draw(widths, channels, terms, logical, sparse=sparse)
     r = made.routes
+    if dense_reads:
+        dense = [[True] * len(widths)] * terms + [[False] * len(widths)]
+        masks, density = fsla.masks_and_density(r, dense=dense)
+        made = Produced(r, made.values, masks, density, None, None, None)
     dn, dd, dw, dv = _terms(made)
     dn[:, :, :logical, 0], dn[:, :, :logical, -1] = 1, -0.5
     dd[:, :, :logical] = 1 - 2 * (torch.arange(logical, device="cuda") % 2)
@@ -91,6 +95,10 @@ def test_one_cta_adjoint():
 ])
 def test_signed_tokens_and_term_ownership(widths, channels, terms, logical):
     _segment(widths, channels, terms, logical, sparse=True)
+
+
+def test_whole_window_shares_digit_rows_across_ranks_only_within_each_term():
+    _segment((16, 16, 16), 64, 3, 4096, dense_reads=True)
 
 
 def test_loss_on_tail_only():

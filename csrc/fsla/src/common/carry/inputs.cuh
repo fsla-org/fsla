@@ -17,6 +17,7 @@ struct ResidentInputs {
   MaskSource masks[plan::kMaxReadTerms + 1][plan::kCarryMaxLevels];
   unsigned widths[plan::kCarryMaxLevels];
   unsigned terms, tokens, cluster;
+  bool deposit_masked;
   const unsigned char* entry;
   unsigned char* exit;
   unsigned storage_shift;

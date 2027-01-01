@@ -187,6 +187,7 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
     for (int j = 0; j <= planning.read_terms; ++j) {
       const auto& mask = planning.masks[j][i];
       args.masks[j][i] = {mask.words, mask.output};
+      if (j == planning.read_terms && mask.words) args.deposit_masked = true;
     }
   }
   const auto stream = current_stream(device);

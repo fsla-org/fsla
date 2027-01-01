@@ -98,6 +98,21 @@ def test_channel_slices_mass_once_and_distinct_terms(widths, channels, terms):
             assert torch.equal(plane[:, term], torch.full_like(plane[:, term], expected))
 
 
+def test_whole_window_shared_digit_rows_preserve_leaf_offsets():
+    made = _example((16, 16, 16), 64, tokens=4096)
+    order = (2, 1, 0)
+    masks, density = fsla.masks_and_density(made.routes, dense=((False,) * 3, (True,) * 3))
+    shared = Produced(made.routes, made.values, masks, density, None, None, None)
+    states = []
+    for case in (made, shared):
+        initial = _state(case, order)
+        run, _ = _bind(case, 4096, initial, order)
+        run()
+        states.append(initial._plane)
+    assert torch.equal(*states)
+    _replay(shared, order, 4096)
+
+
 def test_secondary_groups_preserve_structural_support():
     made = _example((16, 16), 64)
     live = torch.ones((1, 64, 1, 16), dtype=torch.bool, device="cuda")

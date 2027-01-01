@@ -48,7 +48,7 @@ struct Worker {
 
   //: One setup lane per rank. Both tables are immutable after the entry join.
   __device__ static void prepare(CarryPrefix& arena, WorkerScratch& scratch, FoldGeometry geometry,
-                                 unsigned team, unsigned rank) {
+                                 unsigned team, unsigned rank, unsigned supplier) {
     const auto& route = arena.route;
     const auto base = ops::smem_addr(&arena);
     auto& stage = arena.stage[team];
@@ -60,8 +60,9 @@ struct Worker {
         kScan ? Shape::kVolume * (2 * Share + sizeof(float)) : Shape::kImageBytes;
     const unsigned depth = route.stages(f, region);
     scratch.fold[rank] = {{base + Layout::kOperandBase + 2 * team * route.panel_bytes,
-                           base + Layout::kPrefixBytes + route.landing(team, rank, f, depth),
-                           coords, ops::smem_addr(&service_edges(arena, team, rank))},
+                           base + Layout::kPrefixBytes + route.landing(team, supplier, f, depth),
+                           ops::smem_addr(&service_edges(arena, team, supplier)),
+                           ops::smem_addr(&service_edges(arena, team, rank))},
                           {arena.tensor + FoldTiles::input(team), ops::smem_addr(&stage.done[0]),
                            depth, ids.first | (ids.shift << 8)}};
     const auto owner = resource::shard_index(team, Layout::kReadTeams);
@@ -100,8 +101,8 @@ struct Worker {
     return owns_issue;
   }
 
-  // Roles are uniform over complete warpgroups. One raw ring and one independent
-  // scale ring per rank. The two operand phases count even masked packets.
+  // Roles are uniform over complete warpgroups. A raw ring per supplier
+  // and a scale ring per rank. The two operand phases count even masked packets.
   //: A record supplies just the displacement within each aligned line.
   //: Keep both possible row mappings across the phase, selecting one per record.
   struct LaneCut {
@@ -112,7 +113,7 @@ struct Worker {
   struct FoldBinding {
     LaneCut explicit_ids, consecutive;
     FoldIssue<kBanks> issue;
-    unsigned ready, slice, panel_lines;
+    unsigned ready, slice, panel_lines, coordinates;
     bool lead;
     DigitProjection<Levels, 16> gather, rectangle;
   };
@@ -172,7 +173,7 @@ struct Worker {
                               unsigned pitch) {
     const auto cut = FoldPartition::of(kBanks, rank / kBanks, false);
     const auto lane_row = ops::taken_here(2 * (lane >> 2) + (lane & 1));
-    const auto coord = ops::taken_here(phase.address.z + 4 * (lane_row >> cut.paired));
+    const auto coord = ops::taken_here(binding.coordinates + 4 * (lane_row >> cut.paired));
     const bool supplies = ops::taken_here(unsigned(cut.supplies(lane)));
     const auto pos = ops::taken_here(lane_row & ~cut.paired);
     const auto shift = ops::taken_here((lane_row & 1) * 16);
@@ -209,9 +210,10 @@ struct Worker {
       const auto bar = raw + offsetof(resource::Credit, ready);
       if (identity) {
         if (issuer)
-          transfer.start(x, 16, true, writer + 16 * packet, phase.address.z, bar, ordinal * pitch);
+          transfer.start(x, 16, true, writer + 16 * packet, binding.coordinates, bar,
+                         ordinal * pitch);
       } else {
-        gather_packet(transfer, x, left, phase.address.z, bar, ordinal * pitch, issuer);
+        gather_packet(transfer, x, left, binding.coordinates, bar, ordinal * pitch, issuer);
       }
       ops::warp_sync();
       raw_fold.advance(phase.control.z);
@@ -260,7 +262,7 @@ struct Worker {
     const auto a = bind(slot0), b = bind(ops::taken_here(slot0 ^ 1));
     const auto packet = [&](Port slot, unsigned parity, unsigned first, int left) {
       const auto ordinal = raw_fold.stage();
-      const unsigned raw = ops::taken_here(edge + sizeof(resource::Credit) * ordinal);
+      const unsigned raw = ops::taken_here(phase.address.z + sizeof(resource::Credit) * ordinal);
       typename Expansion<Levels, Share>::Captured capture{};
       //: Empty ranks zero their capture without touching the raw ring.
       if (left > 0)
@@ -487,6 +489,8 @@ struct Worker {
   template <Role R>
   __device__ void fold(unsigned payload, const PhaseRecord& phase, const plan::CarryRoute& route,
                        const ValueBinding& value, const FoldBinding& binding) {
+    if constexpr (R == Role::kDigits)
+      if (phase.address.z != phase.address.w) return;
     const auto addr = payload - offsetof(Delivery, data);
     const auto work = ops::load_shared_v4(addr + offsetof(InstructionBatch, work));
     const auto writer = work.x;
@@ -826,6 +830,7 @@ struct Worker {
     const auto tensor = arena.tensor;
     FoldBinding binding{};
     if constexpr (!Read && R == Role::kDigits) {
+      binding.coordinates = scratch.read[rank].address.y;
       binding.gather.use(kBanks == 2 ? arena.paired_fold : arena.layouts[0], phase.address.y, 0);
       binding.rectangle.use(arena.layouts[0], phase.address.y, 0);
     }

@@ -328,11 +328,11 @@ Each rank reads its own two vectors at phase entry.
 
 | Phase | First vector | Second vector |
 |---|---|---|
-| Fold | Panel, landing, coordinates, service base | TMEM input, completion base, raw depth, first list and stride shift |
+| Fold | Panel, landing, supplier credit base, private service base | TMEM input, completion base, raw depth, first list and stride shift |
 | Read | Landing, coordinates, raw credit base, partial | TMEM input, completion base, logical quarter, packed segment shift and depth |
 
 For B=128/S banks and N=min(F,2S), project span=max(8,NB/4) leaves.
-Each rank uses a quarter of the phase's team pitch per landing. Fold
+Each supplier uses a quarter of the team pitch per landing. Fold
 landings start at 16 KiB and overlay only the retired image. Divide the
 image size (80 KiB at S32 or 72 KiB at S64) by twice the fold pitch,
 round down and cap at six. Read landings use the same calculation with
@@ -435,6 +435,21 @@ rows run out. Expansion still visits the scale and operand slots for
 every packet. Its predicated loads give zero without accessing a raw
 slot or advancing the raw cursor. Advance the page-local ID displacement
 by the number of lists times 32 bytes. Bit seven selects the line swap.
+
+FoldSupply binds the raw landing and credit once per CTA. Compare the
+aligned origins for rank bits one and two against rank zero. The packed
+digit coordinates use disjoint power-of-two fields, so a later destination
+cannot change which rank bits select different lines. Keep incomplete bank
+groups private. When masks or a short window permit explicit rows, also
+distinguish list indices and even versus odd rows. Equal counts alone
+cannot establish sharing.
+
+Each team prefers supplier rank two or three among equivalent ranks.
+Initialize its free credit with the group size. Each reader captures
+with its own low nibble and releases once. Keep the original ring depth
+and advance only on live visits. The digit supplier binds its coordinates
+from the read record at phase entry. Other digit ranks skip fold work
+but still acquire and release every page, including closes.
 
 The digit group fills landings independently of the two operand slots.
 Worker::bind_values binds the window base, token stride and scale owners.

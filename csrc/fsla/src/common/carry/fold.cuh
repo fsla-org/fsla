@@ -27,6 +27,32 @@ struct FoldGeometry {
   }
 };
 
+//: Rank bits select disjoint power-of-two digit fields. Destination bits
+//: never overwrite them, so one origin tuple proves alignment for the CTA.
+struct FoldSupply {
+  unsigned owner, readers;
+
+  __host__ __device__ static constexpr unsigned distinctions(FoldGeometry g, uint4 first,
+                                                             bool consecutive) {
+    if (g.fragments < g.banks) return 3;
+    constexpr unsigned lines = 0xf0f0f0f0u;
+    const auto low = unsigned(((first.x ^ first.y) & lines) != 0);
+    const auto high = unsigned(((first.x ^ first.z) & lines) != 0);
+    const auto panels = low | (high << 1);
+    if (consecutive) return panels;
+    const auto lists = (g.banks - 1) & ~((1u << g.fan_bits) - 1);
+    //: Two-bank gathers partition each list into even and odd rows.
+    return panels | lists | (g.banks == 2 ? 2u : 0u);
+  }
+
+  __host__ __device__ static constexpr FoldSupply bind(unsigned bits, unsigned team,
+                                                       unsigned rank) {
+    //: Prefer the two partitions away from the tensor issuers.
+    const auto owner = (rank & bits) | ((2u + team) & ~bits);
+    return {owner, 4u >> ((bits & 1) + (bits >> 1))};
+  }
+};
+
 //: Four 13-bit counts packed in halfwords. Full-window sources synthesize their IDs.
 //: One 32-column packet page holds 8, 16 or 32 complete rounds of explicit lists.
 struct FoldRun {

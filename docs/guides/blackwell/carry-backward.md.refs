@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "ffd3b20b176d", "reviewed": true, "sha256": "b0f06761e644075c", "target": "docs/guides/blackwell/carry.md#storage-and-register-grants"}
+{"pinned_at": "2a08b9a7bb65", "reviewed": true, "sha256": "9ffbd624dacbced8", "target": "docs/guides/blackwell/carry.md#storage-and-register-grants"}
 {"pinned_at": "79a12659acc5", "reviewed": true, "sha256": "4ea013f45b7227e4", "target": "docs/guides/pipelining.md#work-ownership-and-data-lifetime"}
 {"pinned_at": "79a12659acc5", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_backward_plan/blackwell.md"}
 {"pinned_at": "7a236e5f0e5d", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_backward_read/blackwell.md"}

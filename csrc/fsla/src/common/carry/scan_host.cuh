@@ -144,6 +144,8 @@ carry_backward_plan::blackwell::Arguments bind_scan(
       args.masks[j][i] = {plane.words, plane.output};
       if ((j == args.terms) == Reverse)
         args.support[Reverse ? 0 : j][i] = plan_args.support[j * plan::kCarryMaxLevels + i];
+      else if (plane.words)
+        args.deposit_masked = true;
     }
   }
 

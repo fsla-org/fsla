@@ -81,6 +81,55 @@ unsigned topology_width(const CarryPlan& plan, unsigned level) {
   return std::max(16u, std::min(256u, span * 2));
 }
 
+//: Validate each fixed supplier against the actual request at every destination.
+template <int Depth>
+bool suppliers(const fsla::carry::MaskBox& box, unsigned volume, unsigned tile, unsigned share) {
+  using namespace fsla::carry;
+  const auto n = std::min(2 * share, tile);
+  const FoldGeometry g{volume / n, unsigned(std::countr_zero(tile / n)), 128 / share};
+  const auto origin = [&](unsigned d, unsigned q) {
+    const auto fragment = d * g.banks + q % g.banks;
+    if (fragment >= g.fragments) return 0u;
+    const auto offset = fragment * n + (q / g.banks) * (n * g.banks / 4);
+    return DigitProjection<Depth, 16>::origin(box, offset, fragment * n / tile);
+  };
+  const uint4 first{origin(0, 0), origin(0, 1), origin(0, 2), origin(0, 3)};
+  for (bool consecutive : {false, true}) {
+    const auto bits = FoldSupply::distinctions(g, first, consecutive);
+    for (unsigned team : {0u, 1u}) {
+      unsigned readers[4]{};
+      for (unsigned rank = 0; rank < 4; ++rank) {
+        const auto owner = FoldSupply::bind(bits, team, rank).owner;
+        if (owner >= 4 || FoldSupply::bind(bits, team, owner).owner != owner) return false;
+        ++readers[owner];
+        for (unsigned d = 0; d < g.destinations(); ++d) {
+          const auto a = d * g.banks + rank % g.banks;
+          const auto b = d * g.banks + owner % g.banks;
+          if (a >= g.fragments || b >= g.fragments) {
+            if (rank != owner) return false;
+            continue;
+          }
+          const auto line = [&](unsigned r) { return origin(d, r) & 0xf0f0f0f0u; };
+          if (line(rank) != line(owner)) return false;
+          if (!consecutive
+              && (a * n / tile != b * n / tile || rank / g.banks != owner / g.banks
+                  || line(rank % g.banks) != line(owner % g.banks)))
+            return false;
+        }
+      }
+      for (unsigned q = 0; q < 4; ++q) {
+        const auto group = FoldSupply::bind(bits, team, q);
+        if (readers[group.owner] != group.readers) return false;
+      }
+    }
+  }
+  return true;
+}
+
+static_assert(fsla::carry::FoldSupply::distinctions({4, 2, 2}, {0, 8, 4, 12}, true) == 0);
+static_assert(fsla::carry::FoldSupply::distinctions({4, 2, 2}, {0, 8, 4, 12}, false) == 2);
+static_assert(fsla::carry::FoldSupply::distinctions({4, 0, 2}, {0, 8, 4, 12}, false) == 3);
+
 //: Walk actual register and tensor-map coordinates against a mixed-radix decoder.
 template <int Depth, bool Read, unsigned Share = 32, unsigned PacketRows = 16>
 bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned span) {
@@ -96,6 +145,8 @@ bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned
   }
   const auto box = carry::MaskBox::at<Depth, Read>(args, plan, blocks - 1,
                                                    [](unsigned n) { return std::countr_zero(n); });
+  if constexpr (!Read && PacketRows == 16)
+    if (!suppliers<Depth>(box, volume, tile, Share)) return false;
   for (unsigned list = 0; list < volume / tile; ++list) {
     carry::DigitPrefix<Depth> prefix{};
     unsigned previous = 0;

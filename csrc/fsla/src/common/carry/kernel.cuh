@@ -58,11 +58,7 @@ __device__ __forceinline__ void execute(const Arguments& args) {
   auto* scratch = Tiles::template get<WorkerScratch>();
   arena.ring.initialize(scratch, thread, Teams::kTeamWarps);
   if (thread < Layout::kReadTeams) arena.stage[thread].initialize();
-  if (thread < Teams::kRoleWarps) {
-    auto& e = service_edges(arena, thread / Layout::kStreamWarps, thread % Layout::kStreamWarps);
-    static_for<6>([&](auto i) { e.raw[i].initialize(1, 1); });
-    static_for<2>([&](auto i) { e.scale[i].initialize(1, 1); });
-  }
+
   if (thread < Layout::kReadTeams * Layout::kStreamWarps)
     arena.readers[thread / Layout::kStreamWarps].initialize(thread % Layout::kStreamWarps);
 
@@ -109,11 +105,7 @@ __device__ __forceinline__ void execute(const Arguments& args) {
     selectors[FoldTiles::kSelectors / 2 + thread] = (thread % 8 == col) ? 0x3f80 : 0;
   }
   ops::async_fence();
-  if (thread < Teams::kRoleWarps) {
-    const unsigned team = thread / Layout::kStreamWarps;
-    const unsigned rank = thread % Layout::kStreamWarps;
-    Team::prepare(arena, scratch[team], geometry, team, rank);
-  }
+
   if (thread == 2 * ops::kBallotLanes) {
     const unsigned writer = arena.traversal[0].writer;
     const auto& in = args.writers;
@@ -129,8 +121,8 @@ __device__ __forceinline__ void execute(const Arguments& args) {
   if (thread == ops::kBallotLanes)
     DigitProjection<Levels, Shape::kReadWarp>::prepare(arena.layouts[1], arena.traversal[1],
                                                        Scan ? Layout::kPacket : route.band);
+  uint4 origins{};
   if (thread < geometry.destinations()) {
-    uint4 digits{};
     const auto span = route.span();
     const auto offset = [&](unsigned q) {
       const auto bank = q & (geometry.banks - 1);
@@ -141,8 +133,25 @@ __device__ __forceinline__ void execute(const Arguments& args) {
                        arena.traversal[0], frag * route.fragment + pos, frag >> geometry.fan_bits)
                  : 0u;
     };
-    digits = {offset(0), offset(1), offset(2), offset(3)};
-    arena.fold_origins[thread] = digits;
+    origins = {offset(0), offset(1), offset(2), offset(3)};
+    arena.fold_origins[thread] = origins;
+  }
+  if (!warp) {
+    unsigned valid = args.tokens;
+    if constexpr (Reverse) valid = args.logical;
+    const bool consecutive = !args.deposit_masked && valid == windows * Window;
+    const auto bits =
+        ops::lane_broadcast(FoldSupply::distinctions(geometry, origins, consecutive), 0);
+    if (thread < Teams::kRoleWarps) {
+      const unsigned team = thread / Layout::kStreamWarps;
+      const unsigned rank = thread % Layout::kStreamWarps;
+      const auto supply = FoldSupply::bind(bits, team, rank);
+      auto& edges = service_edges(arena, team, rank);
+      static_for<6>([&](auto i) { edges.raw[i].initialize(1, supply.readers); });
+      static_for<2>([&](auto i) { edges.scale[i].initialize(1, 1); });
+      Team::prepare(arena, scratch[team], geometry, team, rank, supply.owner);
+    }
+    ops::mbar_init_fence();
   }
   if (thread < (route.volume >> log(route.band))) {
     if constexpr (Scan) {
