@@ -48,14 +48,15 @@ extern "C" const char* pullback(const int* shape, const int* widths, const int* 
                                 const std::int8_t* slots, const bw::Plane* planes,
                                 const std::uint32_t* const* masks, const float* gains,
                                 const float* maxima, std::uint8_t* scratch, std::int64_t payload,
-                                float* db, float* dg, std::uint16_t* trace, cudaStream_t stream) {
+                                float* db, float* dg, std::uint16_t* trace, float* bias_split, cudaStream_t stream) {
   static thread_local std::string error;
   try {
-    const auto [batch, heads, tokens, logical, levels, terms, routed, gain_count, max_count, edges, bias_only] =
-        std::array<int, 11>{shape[0], shape[1], shape[2], shape[3], shape[4],
-                            shape[5], shape[6], shape[7], shape[8], shape[9], shape[10]};
+    const auto [batch, heads, tokens, logical, levels, terms, routed, gain_count, max_count, edges, bias_only, panel] =
+        std::array<int, 12>{shape[0], shape[1], shape[2], shape[3], shape[4],
+                            shape[5], shape[6], shape[7], shape[8], shape[9], shape[10], shape[11]};
     const auto layout = PanelLayout::of(batch, tokens, heads, routed, gain_count, edges);
     const auto plan = layout.recover(payload);
+    if (layout.bias_columns > UINT32_MAX) return "bias panel stride too large";
     if (!plan || !payload || !scratch || reinterpret_cast<std::uintptr_t>(scratch) % layout.alignment())
       return "invalid panel";
     bw::Program program{};
@@ -83,7 +84,8 @@ extern "C" const char* pullback(const int* shape, const int* widths, const int* 
       }
     }
     if (column != routed || saved != max_count) return "projection span or maximum count";
-    for (std::int64_t i = 0; i < plan->panels; ++i) {
+    if (panel < -1 || panel >= plan->panels) return "invalid panel index";
+    for (std::int64_t i = panel < 0 ? 0 : panel; i < (panel < 0 ? plan->panels : panel + 1); ++i) {
       const auto span = plan->range(i);
       program.panel(layout, span, plan->capacity(), heads, tokens, logical, terms, routed,
                     gain_count, slots, gains, scratch, db, dg,
@@ -93,7 +95,8 @@ extern "C" const char* pullback(const int* shape, const int* widths, const int* 
                         check(bw::launch_activation<decltype(arm)::values[0]>(args, stream));
                       });
                     },
-                    [&](const bw::Bias& args) {
+                    [&](bw::Bias args) {
+                      args.split = bias_split;
                       fsla::arm_switch<BiasSet>({128}, [&](auto arm) {
                         check(bw::launch_bias<decltype(arm)::values[0]>(args, stream));
                       });
@@ -173,7 +176,7 @@ extern "C" const char* hidden_pullback(const int* shape, std::int64_t stride, vo
 //: The two parameter families share a grid but never a destination row.
 extern "C" const char* weight_pullback(const int* shape, std::int64_t stride, void* z,
                                        void* x, const float* dv, float* dr, float* dw, float* partials,
-                                       std::int64_t allowance, unsigned wanted,
+                                       std::int64_t allowance, unsigned wanted, unsigned wanted_route,
                                        const void* packed, cudaStream_t stream) {
   static thread_local std::string error;
   try {
@@ -187,7 +190,8 @@ extern "C" const char* weight_pullback(const int* shape, std::int64_t stride, vo
         || values < 2 || values % 2 || routed < 1 || routed > INT32_MAX - Layout::kStepK
         || pitch != Layout::rounded(routed, Layout::kStepK)
         || stride < std::int64_t{logical} * hidden || stride % Layout::kColumnGranule
-        || stride > Layout::kMaxMapStride / 2 || (!dr && !dw) || width <= 0 || !wanted || wanted > bw::Weight::kMaxSlices || allowance < 0 || (allowance && !partials))
+        || stride > Layout::kMaxMapStride / 2 || (!dr && !dw) || width <= 0 || !wanted || wanted > bw::Weight::kMaxSlices
+        || !wanted_route || wanted_route > bw::Weight::kMaxSlices || allowance < 0 || (allowance && !partials))
       return "invalid weight geometry";
     bw::Weight args{};
     if (dr)
@@ -215,15 +219,26 @@ extern "C" const char* weight_pullback(const int* shape, std::int64_t stride, vo
     args.columns = fsla::RowDivisor::of(1 + (hidden - 1) / width);
     args.route_tiles = dr ? 1 + (routed - 1) / Layout::kBlockTokens : 0;
     const unsigned value_tiles = dw ? 1 + (values - 1) / Layout::kBlockTokens : 0;
-    const std::int64_t elements = std::int64_t{values} * hidden;
-    const auto funded = allowance / sizeof(float) / elements;
-    args.slices = dw ? std::min<std::uint64_t>({wanted, static_cast<unsigned>(tiles), funded + 1}) : 1;
+    const auto split = [&](unsigned request, const float* dst, std::int64_t words,
+                           std::int64_t bytes) {
+      return dst ? std::min<std::uint64_t>({request, static_cast<unsigned>(tiles),
+                                           bytes / sizeof(float) / words + 1}) : 1;
+    };
+    const std::int64_t route_words = std::int64_t{routed} * hidden;
+    const std::int64_t value_words = std::int64_t{values} * hidden;
+    args.route_slices = split(wanted_route, dr, route_words, allowance);
+    const auto route_extra = (args.route_slices - 1) * route_words;
+    args.slices = split(wanted, dw, value_words, allowance - route_extra * sizeof(float));
+    args.route_slice_tiles = tiles / args.route_slices;
+    args.route_extra_tiles = tiles % args.route_slices;
     args.slice_tiles = tiles / args.slices;
     args.extra_tiles = tiles % args.slices;
-    args.partials = partials;
+    args.route_partials = partials;
+    args.value_partials = partials ? partials + route_extra : nullptr;
+    args.routing_tiles = fsla::RowDivisor::of(args.route_tiles ? args.route_tiles : 1);
     args.value_tiles = fsla::RowDivisor::of(value_tiles ? value_tiles : 1);
-    const auto blocks =
-        std::int64_t{args.columns.size} * (args.route_tiles + std::int64_t{value_tiles} * args.slices);
+    const auto blocks = std::int64_t{args.columns.size} *
+        (std::int64_t{args.route_tiles} * args.route_slices + std::int64_t{value_tiles} * args.slices);
     if (blocks > INT32_MAX) return "weight grid too large";
     const bool vector = (!dw || values % 4 == 0) &&
         (reinterpret_cast<std::uintptr_t>(dv) | reinterpret_cast<std::uintptr_t>(dr)

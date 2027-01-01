@@ -9,25 +9,30 @@ import torch
 from csrc.fsla.src.produce_prefill_backward.tests.activation_subject import bind, image_launch
 
 
-def check_value_panel(packed, dv, values):
+def check_value_panel(packed, dv, values, rows=None):
     if packed is None:
         return
     pitch = (values + 15) // 16 * 16
-    if (packed.shape != (*dv.shape[:2], pitch) or packed.device != dv.device
+    shape = (*dv.shape[:2], pitch) if rows is None else (rows, pitch)
+    if (packed.shape != shape or packed.device != dv.device
             or packed.dtype != torch.bfloat16 or not packed.is_contiguous()
             or packed.data_ptr() % 16):
         raise ValueError("invalid packed value panel")
 
 
-def projection(z, dv, wr, wv, dx, capacity, *, packed=None):
+def projection(z, dv, wr, wv, dx, capacity, *, packed=None, panel=None):
     image = Path(__file__).resolve().parents[5] / "tests" / "pullback_probe.so"
     run = ctypes.CDLL(str(image)).hidden_pullback
     run.restype = ctypes.c_char_p
     run.argtypes = [ctypes.c_void_p, ctypes.c_int64] + [ctypes.c_void_p] * 7
-    b, tokens, pitch = z.shape
+    b, tokens = dv.shape[:2] if panel is not None else z.shape[:2]
+    pitch = z.shape[-1]
+    if panel is not None and (z.ndim != 2 or not 0 <= panel[0] < panel[0] + panel[1] <= b * tokens // 64
+                              or z.shape[0] < panel[1] * 64):
+        raise ValueError("invalid hidden panel range")
     routed, hidden = wr.view(-1, dx.shape[-1]).shape
     values = wv.shape[0]
-    check_value_panel(packed, dv, values)
+    check_value_panel(packed, dv, values, None if panel is None else z.shape[0])
     if (not dx.is_cuda or min(b, tokens, capacity) < 1
             or max(b * tokens, pitch, values, hidden, routed, dx.shape[1]) >= 2 ** 31
             or dv.shape[:2] != (b, tokens) or dv.numel() != b * tokens * values or dx.shape[0] != b
@@ -47,14 +52,18 @@ def projection(z, dv, wr, wv, dx, capacity, *, packed=None):
     tiles = b * tokens // 64
     panels = (tiles + capacity - 1) // capacity
     calls = []
-    first = 0
-    for index in range(panels):
-        rows = (tiles // panels + int(index < tiles % panels)) * 64
-        args = (ctypes.c_int * 9)(tokens, dx.shape[1], routed, values, hidden, pitch, first, rows, b)
-        calls.append((args, dx.stride(0), z.data_ptr() + first * pitch * z.element_size(),
+    if panel is None:
+        ranges = [(i * (tiles // panels) + min(i, tiles % panels),
+                   tiles // panels + (i < tiles % panels)) for i in range(panels)]
+    else:
+        ranges = [panel]
+    for first, count in ranges:
+        rows = count * 64
+        local = 0 if panel is not None else first * 64
+        args = (ctypes.c_int * 9)(tokens, dx.shape[1], routed, values, hidden, pitch, first * 64, rows, b)
+        calls.append((args, dx.stride(0), z.data_ptr() + local * pitch * z.element_size(),
                       wr.data_ptr(), wv.data_ptr(), dv.data_ptr(), dx.data_ptr(),
-                      packed.data_ptr() + first * packed.shape[-1] * 2 if packed is not None else None))
-        first += rows
+                      packed.data_ptr() + local * packed.shape[-1] * 2 if packed is not None else None))
     storage = z, dv, wr, wv, dx, packed
 
     def call():

@@ -119,3 +119,62 @@ def test_shared_value_panel(case):
             change_w()
         graph.replay()
     assert all(torch.equal(a, b) for a, b in zip((dx, dr, dw), expected, strict=True))
+
+
+@pytest.mark.parametrize("route_slices", [2, 4])
+@pytest.mark.parametrize("with_value", [False, True])
+def test_route_split_fp64(route_slices, with_value):
+    case = (2, 385, 257, 68, 136, 5)
+    _, length, routes, _, _, capacity = case
+    inputs = operands(case)
+    expected = reference(case, inputs)
+    x, z, dv, dr, dw = (t.cuda() for t in inputs)
+    slices = 3 if with_value else 1
+    allowance = 4 * ((route_slices - 1) * dr.numel() + (slices - 1) * dw.numel())
+    call = projection(x[:, :length], z, dv, dr, dw if with_value else None, 128, capacity, routes,
+                      slices=slices, route_slices=route_slices, allowance=allowance)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        call()
+    for visit in (1, 2):
+        graph.replay()
+        assert torch.equal(dr.cpu().double(), inputs[3].double() + visit * expected[0])
+        assert torch.equal(dw.cpu().double(), inputs[4].double() + (visit if with_value else 0) * expected[1])
+
+
+@pytest.mark.parametrize("packed_mode", [False, True])
+def test_reusable_projection_panel(packed_mode):
+    case = (2, 193, 129, 68, 136, 3)
+    batch, length, routed, _, hidden, capacity = case
+    x, z, dv, wr, wv = (t.cuda() for t in operands(case))
+    x = x[:, :length]
+    wr, wv = wr.bfloat16(), wv.bfloat16()
+    dx = torch.zeros((batch, length, hidden), device="cuda")
+    prior = dx.clone()
+    dr, dw = torch.zeros_like(wr, dtype=torch.float32), torch.zeros_like(wv, dtype=torch.float32)
+    reference_dr, reference_dw = dr.clone(), dw.clone()
+    hidden_projection(z, dv, wr, wv, prior, capacity)()
+    projection(x, z, dv, reference_dr, reference_dw, 128, capacity, routed)()
+    zflat, vflat = z.flatten(0, 1), dv.flatten(0, 1)
+    staging = torch.empty_like(zflat[:capacity * 64])
+    packed = (torch.zeros((capacity * 64, (vflat.shape[-1] + 15) // 16 * 16),
+                          dtype=torch.bfloat16, device="cuda") if packed_mode else None)
+    calls = []
+    for first in range(0, zflat.shape[0] // 64, capacity):
+        count = min(capacity, zflat.shape[0] // 64 - first)
+        rows = slice(first * 64, (first + count) * 64)
+        panel = (first, count)
+        hx = hidden_projection(staging, dv, wr, wv, dx, capacity, panel=panel, packed=packed)
+        ww = projection(x, staging, dv, dr, dw, 128, capacity, routed, panel=panel, packed=packed)
+        calls.append((rows, hx, ww))
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        for rows, hx, ww in calls:
+            staging[:rows.stop - rows.start].copy_(zflat[rows])
+            if packed is not None:
+                packed[:rows.stop - rows.start, :vflat.shape[-1]].copy_(vflat[rows])
+            hx()
+            ww()
+    graph.replay()
+    for actual, expected in ((dx, prior), (dr, reference_dr), (dw, reference_dw)):
+        assert torch.equal(actual, expected)

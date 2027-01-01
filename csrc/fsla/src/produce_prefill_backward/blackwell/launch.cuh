@@ -54,19 +54,22 @@ struct Weight {
   static constexpr unsigned kMaxSlices = 8;
   CUtensorMap z, x, packed_values;
   const float* dv;
-  float *route, *value, *partials;
-  RowDivisor columns, sequence_tiles, value_tiles;
-  unsigned slices, slice_tiles, extra_tiles;
+  float *route, *value, *route_partials, *value_partials;
+  RowDivisor columns, sequence_tiles, value_tiles, routing_tiles;
+  unsigned slices, slice_tiles, extra_tiles, route_slices, route_slice_tiles, route_extra_tiles;
   unsigned first_tile, tiles, route_tiles, routed, hidden, values;
 };
 
 struct Bias {
+  //: FIXED by the independent partial loads in the finish.
+  static constexpr unsigned kSlices = 4;
   const float* partials;
   float* route;
   float* gain;
   RowDivisor columns;
   unsigned route_width, tiles;
   std::int64_t total;
+  float* split = nullptr;
 };
 
 }  // namespace fsla::produce_prefill_backward::blackwell

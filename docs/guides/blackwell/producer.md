@@ -628,3 +628,25 @@ map still uses the absolute physical token tile. In the packed arms,
 the copy barrier publishes both operands. The issue warp needs no
 converter publication or startup handoff. The timed comparison
 includes conversion, both projections and the ordered finish.
+
+Routing weights can use the same split and finish in the private
+projection comparison. The grid divides by the selected family's
+own output tile count. The Z map advances to the panel-local slice
+origin, and routing and value partials occupy disjoint regions. The
+host charges route slices first and funds value slices from the
+remainder of the diagnostic allowance. Each family with more than
+one slice gets its own ordered finish.
+
+The bias reduction can split its tile-major partials into four
+contiguous intervals and fold the resulting sums into the existing
+destination in interval order. Its private scratch holds four FP32
+values per output column and is reused across panels. If the
+allowance cannot fund that storage or the panel has fewer than four
+tiles, one CTA interval per output range uses the original reduction.
+
+The private workspace comparison applies the same cap to both
+projection paths. The direct path can devote those bytes to a larger
+routing panel. When packing values reduces capacity, the packed path
+uses shorter balanced panels and reuses each buffer after both
+projections complete on the caller stream. Its timing includes
+activation and bias, packing, both projections and the finishes.

@@ -10,21 +10,26 @@ from csrc.fsla.src.produce_prefill_backward.tests.activation_subject import bind
 from csrc.fsla.src.produce_prefill_backward.tests.hidden_subject import check_value_panel
 
 
-def projection(x, z, dv, dr, dw, width, capacity, routed, *, slices=1, allowance=0, packed=None):
+def projection(x, z, dv, dr, dw, width, capacity, routed, *,
+               slices=1, route_slices=1, allowance=0, packed=None, panel=None, workspace=None):
     image = Path(__file__).resolve().parents[5] / "tests" / "pullback_probe.so"
     run = ctypes.CDLL(str(image)).weight_pullback
     run.restype = ctypes.c_char_p
     run.argtypes = ([ctypes.c_void_p, ctypes.c_int64] + [ctypes.c_void_p] * 6
-                    + [ctypes.c_int64, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p])
+                    + [ctypes.c_int64, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p])
     b, logical, hidden = x.shape
-    tokens, pitch = z.shape[1:]
+    tokens = dv.shape[1] if panel is not None else z.shape[1]
+    pitch = z.shape[-1]
+    if panel is not None and (z.ndim != 2 or not 0 <= panel[0] < panel[0] + panel[1] <= b * tokens // 64
+                              or z.shape[0] < panel[1] * 64):
+        raise ValueError("invalid weight panel range")
     values = dv.flatten(2).shape[-1]
-    check_value_panel(packed, dv, values)
+    check_value_panel(packed, dv, values, None if panel is None else z.shape[0])
     if (min(capacity, b, logical, hidden, values, routed) < 1 or width not in (64, 128)
             or max(b * tokens, logical, hidden, routed, values, pitch) >= 2 ** 31
             or tokens != (logical + 63) // 64 * 64 or not x.is_cuda or x.dtype != torch.bfloat16 or x.stride(-1) != 1
             or (logical > 1 and x.stride(1) != hidden) or x.data_ptr() % 16 or z.data_ptr() % 16
-            or z.shape[0] != b or dv.shape[:2] != (b, tokens) or z.dtype != x.dtype
+            or (panel is None and z.shape[0] != b) or dv.shape[:2] != (b, tokens) or z.dtype != x.dtype
             or dv.dtype != torch.float32 or not z.is_contiguous() or not dv.is_contiguous()
             or z.device != x.device or dv.device != x.device):
         raise ValueError("invalid projection sources")
@@ -38,21 +43,30 @@ def projection(x, z, dv, dr, dw, width, capacity, routed, *, slices=1, allowance
             raise ValueError("invalid weight accumulator")
         sources.append(dst)
     stride = x.stride(0) if b > 1 else logical * hidden
-    if not 1 <= slices <= 8 or allowance < 0:
+    if not (1 <= slices <= 8 and 1 <= route_slices <= 8) or allowance < 0:
         raise ValueError("invalid value split request")
     plane = values * hidden * 4
-    extra = min(allowance // plane, slices - 1, capacity - 1) if dw is not None else 0
-    partials = torch.empty((extra, values, hidden), device=x.device, dtype=torch.float32)
+    route_plane = routed * hidden * 4
+    desired = (min(capacity, slices) - 1) * plane if dw is not None else 0
+    if dr is not None:
+        desired += (min(capacity, route_slices) - 1) * route_plane
+    allocated = min(desired, allowance) // 4
+    partials = torch.empty(allocated, device=x.device, dtype=torch.float32) if workspace is None else workspace
+    if (partials.device != x.device or partials.dtype != torch.float32 or not partials.is_contiguous()
+            or partials.numel() < allocated):
+        raise ValueError("invalid weight workspace")
     sources.append(partials)
+    ranges = ([panel] if panel is not None else
+              [(first, min(capacity, b * tokens // 64 - first)) for first in range(0, b * tokens // 64, capacity)])
     calls = []
-    for first in range(0, b * tokens // 64, capacity):
-        count = min(capacity, b * tokens // 64 - first)
+    for first, count in ranges:
+        local = 0 if panel is not None else first * 64
         args = (ctypes.c_int * 9)(b, logical, hidden, routed, values, pitch, first, count, width)
-        calls.append((args, stride, z.data_ptr() + first * 64 * pitch * z.element_size(),
+        calls.append((args, stride, z.data_ptr() + local * pitch * z.element_size(),
                       x.data_ptr(), dv.data_ptr(), None if dr is None else dr.data_ptr(),
                       None if dw is None else dw.data_ptr(),
-                      partials.data_ptr() if extra else None, extra * plane, slices,
-                      packed.data_ptr() + first * 64 * packed.shape[-1] * 2 if packed is not None else None))
+                      partials.data_ptr() if allocated else None, allocated * 4, slices, route_slices,
+                      packed.data_ptr() + local * packed.shape[-1] * 2 if packed is not None else None))
 
     def call():
         stream = torch.cuda.current_stream(sources[0].device).cuda_stream
@@ -65,6 +79,11 @@ def projection(x, z, dv, dr, dw, width, capacity, routed, *, slices=1, allowance
 
 
 def timed(cell, params):
+    if params.get("fixed_budget"):
+        from csrc.fsla.src.produce_prefill_backward.tests.budget_subject import timed_budget
+
+        return timed_budget(cell, params)
+
     if params.get("both"):
         return timed_projections(cell, params)
 
@@ -87,8 +106,10 @@ def timed(cell, params):
     pitch = (routed + 15) // 16 * 16
     z = scratch[:2 * b * t * pitch].view(torch.bfloat16).view(b, t, pitch)
     slices = params.get("slices", 1)
+    route_slices = params.get("route_slices", 1)
+    split_bytes = (slices - 1) * dw.numel() * dw.element_size() + (route_slices - 1) * dr.numel() * dr.element_size()
     call = projection(inputs["x"], z, inputs["values"], dr, dw, params["width"], capacity, routed,
-                      slices=slices, allowance=(slices - 1) * dw.numel() * dw.element_size())
+                      slices=slices, route_slices=route_slices, allowance=split_bytes)
 
     def reset():
         dr.zero_()

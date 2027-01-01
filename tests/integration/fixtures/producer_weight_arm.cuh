@@ -48,16 +48,20 @@ cudaError_t launch_weight(const Weight& args, unsigned blocks, cudaStream_t stre
   config.dynamicSmemBytes = bytes;
   config.stream = stream;
   const auto launched = stamp_rows::launch_kernel<0>(config, kernel, "weight_kernel", args);
-  if (launched != cudaSuccess || args.slices == 1) return launched;
+  if (launched != cudaSuccess) return launched;
 
   constexpr unsigned kFinishThreads = 128;
-  const auto elements = std::int64_t{args.values} * args.hidden;
   config.blockDim = dim3(kFinishThreads);
-  config.gridDim = dim3(1 + (elements - 1) / kFinishThreads);
   config.dynamicSmemBytes = 0;
-  return stamp_rows::launch_kernel<0>(config, weight_finish<kFinishThreads>, "weight_finish",
-                                     args.value, static_cast<const float*>(args.partials),
-                                     elements, args.slices - 1);
+  const auto finish = [&](float* out, const float* partials, unsigned rows, unsigned slices) {
+    if (slices == 1) return cudaSuccess;
+    const auto elements = std::int64_t{rows} * args.hidden;
+    config.gridDim = dim3(1 + (elements - 1) / kFinishThreads);
+    return stamp_rows::launch_kernel<0>(config, weight_finish<kFinishThreads>, "weight_finish",
+                                       out, partials, elements, slices - 1);
+  };
+  const auto route = finish(args.route, args.route_partials, args.routed, args.route_slices);
+  return route == cudaSuccess ? finish(args.value, args.value_partials, args.values, args.slices) : route;
 }
 
 }  // namespace fsla::produce_prefill_backward::blackwell

@@ -13,20 +13,22 @@ def image_launch():
     image = Path(__file__).resolve().parents[5] / "tests" / "pullback_probe.so"
     run = ctypes.CDLL(str(image)).pullback
     run.restype = ctypes.c_char_p
-    run.argtypes = [ctypes.c_void_p] * 9 + [ctypes.c_int64] + [ctypes.c_void_p] * 4
+    run.argtypes = [ctypes.c_void_p] * 9 + [ctypes.c_int64] + [ctypes.c_void_p] * 5
     return run
 
 
-def bind(run, routing, made, gradients, logical, edges, capacity, *, verify=True, bias_only=False):
+def bind(run, routing, made, gradients, logical, edges, capacity, *, verify=True, bias_only=False, bias_allowance=0):
     layout = routing.layout()
     widths, codes, slots = _routing(layout)
     b, h, t = made.routes.batch, made.routes.write_heads, made.routes.tokens
     r, j = layout.packed_router_width, layout.gain_columns
-    shape = (b, h, t, logical, len(widths), layout.read_terms, r, j, made.maxima.shape[2], edges, 0)
+    shape = (b, h, t, logical, len(widths), layout.read_terms, r, j, made.maxima.shape[2], edges, 0, -1)
     pitch = -(-(h * (r + j)) // 16) * 16 if edges & 3 else 0
     bias = (r if edges & 4 else 0) + (j if edges & 8 else 0)
     size = capacity * (2 * 64 * pitch + 4 * h * bias)
-    scratch = torch.full((size,), 255, device="cuda", dtype=torch.uint8)
+    split_bytes = 4 * h * bias * 4
+    extra = split_bytes if split_bytes <= bias_allowance and capacity >= 4 else 0
+    scratch = torch.full((size + extra,), 255, device="cuda", dtype=torch.uint8)
     trace = torch.full((b, t, pitch if verify else 0), torch.nan, device="cuda", dtype=torch.bfloat16)
     db = torch.full((h, r), 0.25, device="cuda") if edges & 4 else None
     dg = torch.full((h, j), 0.25, device="cuda") if edges & 8 else None
@@ -54,9 +56,11 @@ def bind(run, routing, made, gradients, logical, edges, capacity, *, verify=True
 
     storage = held, cotangents, scratch, trace, db, dg
 
-    def call():
+    def call(panel=-1):
+        args[0][-1] = panel
         output = storage[3]
-        error = run(*args, output.data_ptr() if output.numel() else None, torch.cuda.current_stream().cuda_stream)
+        error = run(*args, output.data_ptr() if output.numel() else None,
+                    scratch.data_ptr() + size if extra else None, torch.cuda.current_stream().cuda_stream)
         if error:
             raise RuntimeError(error.decode())
 
@@ -64,7 +68,7 @@ def bind(run, routing, made, gradients, logical, edges, capacity, *, verify=True
         if verify or capacity != b * t // 64 or (db is None and dg is None):
             raise ValueError("bias-only timing requires one prepared panel")
         call()
-        args[0][-1] = 1
+        args[0][-2] = 1
 
     return call, scratch, trace, db, dg, cotangents
 
@@ -83,7 +87,8 @@ def timed(cell, params):
     capacity = entry.made.routes.batch * entry.made.routes.tokens // 64
     call, scratch, _, db, dg, _ = bind(image_launch(), inputs["routing"], entry.made, gradients,
                                         entry.tokens, 15, capacity, verify=False,
-                                        bias_only=params.get("bias_only", False))
+                                        bias_only=params.get("bias_only", False),
+                                        bias_allowance=params.get("bias_allowance", 0))
 
     def reset():
         db.zero_()

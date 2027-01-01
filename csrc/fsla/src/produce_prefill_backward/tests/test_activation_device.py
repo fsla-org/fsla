@@ -19,11 +19,12 @@ def launch():
     return image_launch()
 
 
-def _verify(launch, routing, logical, edges, capacity, replay=False):
+def _verify(launch, routing, logical, edges, capacity, replay=False, bias_allowance=0):
     made, gradients = _fixture(routing, logical)
     read, write = (tuple(x.transpose(1, 2) for x in gradients[i::2]) for i in (1, 0))
     expected = saved_vjp(made, routing, read, write)
-    call, scratch, z, db, dg, cotangents = bind(launch, routing, made, gradients, logical, edges, capacity)
+    call, scratch, z, db, dg, cotangents = bind(launch, routing, made, gradients, logical, edges, capacity,
+                                              bias_allowance=bias_allowance)
     call()
     width = expected.shape[2] * expected.shape[3]
     if z.numel():
@@ -65,6 +66,12 @@ def test_selected_outputs(launch, edges):
 @pytest.mark.parametrize("capacity", range(1, 10))
 def test_bias_refill_and_tail(launch, capacity):
     _verify(launch, list(_cases())[4], capacity * 64 - 5, 15, capacity)
+
+
+@pytest.mark.parametrize("capacity", [3, 7, 9])
+def test_bias_split(launch, capacity):
+    _verify(launch, list(_cases())[4], 64 * capacity - 5, 15, capacity,
+            replay=True, bias_allowance=2**20)
 
 
 def _sample(entry, gradients):
@@ -153,3 +160,35 @@ def test_saved_cell(launch, kind, capsys):
 def test_gain_only_tied_reader(launch):
     """No writer gain. The write supplies the maximum and a tied read supplies da."""
     _verify(launch, list(_cases())[8], 69, 8, 2)
+
+
+def test_split_bias_at_stored_partials(launch):
+    from measure.backward import prepare
+    from measure.cells import by_name
+    from measure.cells.layer import build
+
+    cell = by_name("layer-alt-entmax1.5-16x16x16x16-T16384-w2048-q4-h4-g4-dec1-s7430")
+    with torch.no_grad():
+        entry = prepare("produce_prefill_backward", build(cell))
+    inputs = entry.inputs
+    gradients = [v for pair in zip(inputs["write"], inputs["read"], strict=True) for v in pair]
+    capacity = entry.tokens // 64
+    call, scratch, _, db, dg, _ = bind(
+        launch, inputs["routing"], entry.made, gradients, entry.tokens, 15, capacity,
+        verify=False, bias_allowance=1048576,
+    )
+    call()
+    b, tokens = entry.made.routes.batch, entry.made.routes.tokens
+    assert b * tokens == capacity * 64
+    columns = db.numel() + dg.numel()
+    pitch = (columns + 15) // 16 * 16
+    first = b * tokens * pitch * 2
+    partials = scratch[first:first + capacity * columns * 4].view(torch.float32).view(capacity, columns)
+    actual = torch.cat((db, dg), dim=-1).flatten().cpu().double()
+    stored = partials.cpu().double()
+    exact = stored.sum(0) + 0.25
+    # Conservative error budget for summation within each slice and the ordered finish.
+    steps = capacity + 4
+    unit = 2 ** -24
+    error = steps * unit / (1 - steps * unit) * (stored.abs().sum(0) + 0.25)
+    assert torch.all((actual - exact).abs() <= error)

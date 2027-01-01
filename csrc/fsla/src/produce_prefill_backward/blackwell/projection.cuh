@@ -109,11 +109,10 @@ struct ProjectionTile {
                                 leader);
       static_for<kRows / kK>([&](auto i) {
         const auto* map = &a.z;
-        unsigned local = j;
+        const unsigned local = j + offset;
         if constexpr (Packed) {
           if (!route) {
             map = &a.packed_values;
-            local += offset;
           }
         }
         ops::stage_box_3d_if(address + i * kK * kLine, map, row + i * kK, local * kK, 0, ready,
@@ -332,17 +331,16 @@ struct ProjectionTile {
     bool route = false;
     unsigned slice = 0, offset = 0, steps = 0;
     if constexpr (kParameter) {
-      route = tile_row < a.route_tiles;
-      steps = a.tiles;
-      if (!route) {
-        row -= a.route_tiles;
-        slice = a.value_tiles.quotient(row);
-        row -= slice * a.value_tiles.size;
-        const unsigned base = a.slice_tiles;
-        const unsigned extra = a.extra_tiles;
-        offset = slice * base + (slice < extra ? slice : extra);
-        steps = base + (slice < extra);
-      }
+      const unsigned boundary = a.route_tiles * a.route_slices;
+      route = tile_row < boundary;
+      row = route ? tile_row : tile_row - boundary;
+      const RowDivisor rows = route ? a.routing_tiles : a.value_tiles;
+      slice = rows.quotient(row);
+      row -= slice * rows.size;
+      const unsigned base = route ? a.route_slice_tiles : a.slice_tiles;
+      const unsigned extra = route ? a.route_extra_tiles : a.extra_tiles;
+      offset = slice * base + (slice < extra ? slice : extra);
+      steps = base + (slice < extra);
     }
     const auto start = ops::smem_addr(Tiles::template get<Pairs>());
     const ProjectionTile tile{row * kRows, (blockIdx.x - tile_row * a.columns.size) * kColumns,
@@ -389,10 +387,13 @@ struct ProjectionTile {
         if constexpr (!Packed)
           if (!route) tile.convert<Words>(a, e, warp, lane, offset, steps);
         float* dst = route ? a.route : a.value;
-        const auto words = std::int64_t{a.values} * a.hidden;
-        if (slice) dst = a.partials + (slice - 1) * words;
-        tile.drain<Words>(dst, true, slice == 0, first, route ? a.routed : a.values, a.hidden, e,
-                          tensor, warp, lane);
+        const unsigned rows = route ? a.routed : a.values;
+        if (slice) {
+          auto* partial = route ? a.route_partials : a.value_partials;
+          const auto words = std::int64_t{rows} * a.hidden;
+          dst = partial + (slice - 1) * words;
+        }
+        tile.drain<Words>(dst, true, slice == 0, first, rows, a.hidden, e, tensor, warp, lane);
       } else {
         if constexpr (!Packed) tile.convert<Words>(a, e, warp, lane, 0, 0);
         const unsigned batch = a.sequence.quotient(a.first + first);
