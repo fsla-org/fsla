@@ -92,7 +92,7 @@ struct Solver {
       Job job = Job::of(args, next);
       job.chunks = ops::opaque(job.chunks);
       Row<SaveForBackward>::run(args, job, at, held,
-                         InRegisters{held, ops::opaque(static_cast<int>(row.slot))});
+                                InRegisters{held, ops::opaque(static_cast<int>(row.slot))});
     }
   }
 

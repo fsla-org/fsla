@@ -28,8 +28,8 @@ from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
 from fsla.state_format import bytes_equal
 from tests.integration.segmentation import publication_error
-from tests.oracle.cells import chunked_prefill_cells, prefill_readout_cell, prefill_state_from_magnitudes, state_quantum
-from tests.oracle.chunked import recurrence
+from tests.oracle.cells import prefill_readout_cell, prefill_state_from_magnitudes, state_quantum
+from tests.oracle.chunked import chunked_prefill_cells, recurrence
 from tests.oracle.tolerances import (
     PREFILL_READOUT,
     PREFILL_STATE,

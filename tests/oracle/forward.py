@@ -41,8 +41,7 @@ from measure.cells import by_name, realize
 from measure.cells.decode import seed
 from measure.cells.layer import build as build_layer
 from measure.subjects import bundle_of, dense_levels
-from tests.oracle.cells import chunked_prefill_cells
-from tests.oracle.chunked import recurrence
+from tests.oracle.chunked import chunked_prefill_cells, recurrence
 from tests.oracle.tolerances import PREFILL_READOUT, PREFILL_STATE
 
 #: the cells the comparison's arms name: the paper's centre, the small layer cell and the carry's validation cells

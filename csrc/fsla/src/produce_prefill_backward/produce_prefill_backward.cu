@@ -254,9 +254,8 @@ std::vector<I64> bytes(I64 device, std::vector<I64> widths, std::vector<I64> cod
 void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain_bias, Tensor v_W,
          std::vector<Tensor> read, std::vector<Tensor> write, std::vector<Tensor> read_scale,
          std::vector<Tensor> write_scale, std::vector<Tensor> masks, std::vector<I64> slots,
-         Tensor gains, Tensor maxima,
-         std::vector<Tensor> d_read, std::vector<Tensor> d_write, Tensor d_values,
-         std::optional<Tensor> dx, std::optional<Tensor> d_route_W,
+         Tensor gains, Tensor maxima, std::vector<Tensor> d_read, std::vector<Tensor> d_write,
+         Tensor d_values, std::optional<Tensor> dx, std::optional<Tensor> d_route_W,
          std::optional<Tensor> d_route_bias, std::optional<Tensor> d_gain_bias,
          std::optional<Tensor> d_v_W, std::vector<I64> widths, std::vector<I64> codes,
          std::vector<I64> gain_slots, Tensor scratch, std::vector<I64> descriptor) {
@@ -301,10 +300,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   if (route_bias) storage.add(*route_bias, false);
 
   bw::Plane planes[Layout::kMaxLevels][2]{};
-  const auto bind = [&](const auto& digits, const auto& scales, const auto& gradient,
-                        int side) {
-    STD_TORCH_CHECK(digits.size() == levels && scales.size() == levels
-                        && gradient.size() == levels,
+  const auto bind = [&](const auto& digits, const auto& scales, const auto& gradient, int side) {
+    STD_TORCH_CHECK(digits.size() == levels && scales.size() == levels && gradient.size() == levels,
                     "producer backward requires all saved planes and gradients for each level");
     const I64 held = side ? heads * terms : heads;
     for (I64 level = 0; level < levels; ++level) {

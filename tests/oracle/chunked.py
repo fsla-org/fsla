@@ -71,4 +71,16 @@ def recurrence(v, read_levels, write_levels, widths, *, entry=None, chunk: int =
     return Recurrence(num, mass, state)
 
 
+def chunked_prefill_cells(read, write, values, y, state, entry, read_terms, *, layout=None):
+    """The prefill cells with their FP64 operand magnitudes streamed in chunks."""
+    from tests.oracle.cells import ReadoutCell, prefill_state_from_magnitudes
+
+    widths = tuple(x.shape[-1] for x in write)
+    mags = recurrence(values.abs(), read, write, widths, entry=None if entry is None else entry.abs())
+    mass = mags.mass.unsqueeze(-1)
+    magnitudes = (mags.num + y.double().abs() * mass) / (mass + READOUT_EPS)
+    readout = ReadoutCell(read_terms=read_terms, magnitudes=magnitudes, upstream_atol=0.0, layout=layout)
+    return {"y": readout, "state": prefill_state_from_magnitudes(state, mags.state)}
+
+
 __all__ = ["CHUNK", "Recurrence", "leaf_products", "recurrence"]

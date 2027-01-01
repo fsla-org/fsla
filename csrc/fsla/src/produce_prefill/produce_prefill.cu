@@ -50,9 +50,9 @@ void encode_weights(CUtensorMap* maps, const Tensor& weights, I64 heads, I64 col
 
 void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain_bias, Tensor v_W,
          std::vector<Tensor> digits, std::vector<Tensor> scales, std::vector<Tensor> masks,
-         Tensor values, Tensor density, Tensor counts,
-         std::optional<Tensor> gains, std::optional<Tensor> maxima, std::vector<I64> widths,
-         std::vector<I64> codes, std::vector<I64> gain_slots, std::vector<I64> descriptor) {
+         Tensor values, Tensor density, Tensor counts, std::optional<Tensor> gains,
+         std::optional<Tensor> maxima, std::vector<I64> widths, std::vector<I64> codes,
+         std::vector<I64> gain_slots, std::vector<I64> descriptor) {
   const auto device = check_arch_table(x, "the producer's hidden states");
   const DeviceGuard guard(device);
   const auto& card = card_of(device);
