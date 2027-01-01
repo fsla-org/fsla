@@ -44,8 +44,9 @@ then the enabled gains in write and read-term order. Its shape is `[H_w, columns
 `bias=True` adds `route_bias` only to the activation columns. Each gain column uses only its own
 `gain_bias`. A gain is `softplus(logit + bias)` per token and head. The optional `gain_bias_init`
 sets a common finite, positive starting value at zero logits. Without it the initial bias is zero.
-The layer stores `route_W` in bf16 and `route_bias` and `gain_bias` in fp32. Inference reads these parameters
-directly. A caller using them on another stream must order that stream after initialization or replacement.
+The layer stores `route_W` in bf16 and `route_bias` and `gain_bias` in fp32. With every gain disabled,
+`gain_bias` is an empty persistent buffer. This preserves the checkpoint key and exposes only
+trainable columns to optimizers. Inference reads these tensors directly. A caller using them on another stream must order that stream after initialization or replacement.
 
 PRODUCTION LIVES IN THE FRAMEWORK: a new kind of production is added as its activation's registry row, its solve in the
 producer, its reference and its oracle; there is no duck-typed producer and the layer takes no callable feature map. Direct op callers use `fsla.Topology(widths)` and supply

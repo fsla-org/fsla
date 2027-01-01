@@ -47,8 +47,10 @@ token strides. Only axes with multiple entries constrain their strides. When L i
 stride need only span at least H whole heads. The address span, including any gaps, must fit without overflow
 and be disjoint from both inputs. Each call receives only its local view and physical planes.
 
-The native entry accepts epsilon in the positive normal FP32 range. The Python binding uses
-`READOUT_EPS` for every call, including a row of zero mass.
+Both native Readout entries require epsilon in the positive normal FP32 range and its FP32
+conversion strictly below 2^103. Adding 2^103 to the largest finite FP32 mass reaches the
+overflow midpoint and rounds to infinity. Both entries reject an unsafe epsilon before launch.
+The Python binding uses `READOUT_EPS` for every call, including a row of zero mass.
 
 There is no tensor step and no reduction.
 

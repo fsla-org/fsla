@@ -130,7 +130,16 @@ def test_the_disabled_gain_removes_the_column_rather_than_pinning_it():
     routed = _layer(gain=False).routing.layout().packed_router_width
     assert _layer(gain=False).route_W.shape[1] == routed
     assert _layer(gain=True).route_W.shape[1] == routed + 1
-    assert _layer(gain=False).gain_bias.shape[-1] == 0
+    disabled = _layer(gain=False)
+    assert disabled.gain_bias.shape == (_H, 0)
+    assert "gain_bias" not in dict(disabled.named_parameters())
+    assert dict(disabled.named_buffers())["gain_bias"] is disabled.gain_bias
+    restored = _layer(gain=False)
+    checkpoint = disabled.state_dict()
+    checkpoint["gain_bias"].requires_grad_()
+    restored.load_state_dict(checkpoint, strict=True, assign=True)
+    assert restored.state_dict()["gain_bias"].shape == (_H, 0)
+    assert not restored.gain_bias.requires_grad
     assert _layer(gain=True).gain_bias.shape[-1] == 1
 
 

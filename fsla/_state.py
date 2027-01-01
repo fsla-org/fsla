@@ -252,6 +252,10 @@ class DenseState(FSLAState):
     def device(self) -> torch.device:
         return self._plane.device
 
+    def _record_read(self) -> None:
+        if self._plane.is_cuda:
+            self._plane.record_stream(torch.cuda.current_stream(self._plane.device))
+
     def materialize(self) -> torch.Tensor:
         """`[B, H_w, N, d_v + 1]`, the leaves in the declared level order over the LOGICAL widths: the storage order's
         permutation is undone here and in the oracle alone, and each level's digits at or past its logical width -- stored,
@@ -261,6 +265,7 @@ class DenseState(FSLAState):
 
         B, H, _, cols = self._shape
         fmt = self._format
+        self._record_read()
         pages = decode_pages(self._plane, fmt.DV).reshape(B * H, fmt.N, fmt.cols)
         stored = torch.cat((pages[..., :cols - 1], pages[..., fmt.DV:]), dim=-1)
         declared = stored.reshape(B * H, *fmt.stored_widths, cols).permute(
@@ -270,6 +275,7 @@ class DenseState(FSLAState):
         return declared.reshape(self._shape)
 
     def clone(self) -> DenseState:
+        self._record_read()
         return DenseState(self._format, self._shape, self._plane.clone())
 
     def _entry(self, routes, *, d_v: int) -> torch.Tensor:

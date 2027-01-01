@@ -55,11 +55,11 @@ def test_shared_weights_survive_changes_to_router_geometry_and_prompt_shape():
 
     from measure.cells.layer import seeded_layer
 
-    root = cell("layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-s7401")
+    root = cell("layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-g2-s7401")
     before = torch.random.get_rng_state()
     centre = seeded_layer(root, "cpu")
-    for spec in (cell("layer-alt-entmax2-256x256-T65536-w2048-q4-h4-s7401"),
-                 cell("layer-alt-entmax2-16x16x16x16-T65536-w2048-q8-h4-s7401"),
+    for spec in (cell("layer-alt-entmax2-256x256-T65536-w2048-q4-h4-g2-s7401"),
+                 cell("layer-alt-entmax2-16x16x16x16-T65536-w2048-q8-h4-g2-s7401"),
                  dataclasses.replace(root, B=4, tokens=128)):
         other = seeded_layer(spec, "cpu")
         assert torch.equal(centre.v_proj.weight, other.v_proj.weight)

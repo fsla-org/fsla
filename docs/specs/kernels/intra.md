@@ -52,6 +52,17 @@ Intra applies each term's read scale product once before adding it to the shared
 is its tile, the stored width (`d_v` to its 32-channel group, inside the CTA), the depth, the digits of the widest level (16 to 256) and the window (`csrc/fsla/src/intra/blackwell/arms.bzl`, one unit an arm), the one the intra's matcher picks from the
 call's prefill descriptor ([descriptors](../interface/descriptors.md)); the widths and `G` are run time.
 
+**Intermediate range.** The relative rounding bound below assumes nonzero coefficients stay
+in the normal bf16 range and intermediate fp32 operations stay in range. Intra rounds the
+coefficient to bf16 before multiplying by V. For a single matching one-hot level with read
+and write scales both 2⁻⁷⁰, the exact coefficient is 2⁻¹⁴⁰. It rounds to zero. A value of
+2¹⁰⁰ therefore contributes zero to the numerator even though the exact contribution is 2⁻⁴⁰.
+The allowance for final output rounding cannot recover that contribution.
+
+In backward, the fp32 dot product in `r × dot(dy, V) + d_den` must fit before rescaling.
+For an isolated pair with one active channel, `dy = 2¹²⁰`, `V = 2¹⁰`, `r = 2⁻¹⁰` and
+`d_den = 0`, the dot product overflows at 2¹³⁰ even though the exact derivative is 2¹²⁰.
+
 <a id="tolerances"></a>THE COMPOSED PREFILL'S TOLERANCES are ruled, derived from its arithmetic (`tests/oracle/tolerances.py`,
 graded per slot against the fp64 recurrence on the bundle's own operands in the prefill op's oracle pair, `hardware/kernels/prefill/tests/oracle_pair.py`):
 Let P be the [carry](carry.md#oracle-rule) partial factor `S (1+b) R (1+2u)^L (1+u)`, with L = 4096.

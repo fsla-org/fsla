@@ -48,8 +48,8 @@ from tests.oracle.tolerances import PREFILL_READOUT, PREFILL_STATE
 
 #: the cells the comparison's arms name: the paper's centre, the small layer cell and the carry's validation cells
 CELLS = (
-    "layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-s7401",
-    "layer-alt-entmax2-16x16x16-T8256-w2048-q4-h4-s7605",
+    "layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-g2-s7401",
+    "layer-alt-entmax2-16x16x16-T8256-w2048-q4-h4-g2-s7605",
     "carry-alt-k4-16x16x16-T8256-q4-h4-s7604",
     "carry-dense-64x64-T12288-carried-s7601",
     "carry-alt-k4-16x16x16-T12288-carried-s7602",

@@ -24,7 +24,7 @@ is fsla's reading:
   Storage uses the cell's explicit order when present. Otherwise the fewest dense parties come first.
 
 The systems measurements use alternating sparsemax (entmax 2) and softmax, with a dense softmax
-control. Gain 1 preserves the initialized weights. The matched gains 0.25, 0.5, 1, 2 and 4 scale
+control. The primary comparison uses gain 2. Gain 1 preserves the initialized weights. The matched gains 0.25, 0.5, 1, 2 and 4 scale
 only the routing projection. Compare live digits from the actual produced operands. The forward
 oracle uses the 65,536-token centre for isolated U8 error and the 8,256-token, three-level input
 for chained prefill. Kernel development fixtures select their own activations and gains.

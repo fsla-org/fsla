@@ -126,8 +126,9 @@ packs the current segment with zero token and channel padding.
 
 ### Readout backward
 
-The Blackwell entry serves the isolated normalization derivative at each depth. Other unavailable
-entries still withhold a composed pullback. There is no external workspace. Each row belongs to
+The Blackwell entry computes the normalization derivative at every supported depth, both
+in isolation and in the composed pullback. It uses the same epsilon range as forward Readout
+and requires no external workspace. Each row belongs to
 one subgroup of 2, 4, 8, 16 or 32 lanes, the smallest that covers C at four channels per lane.
 The 128-thread CTA processes consecutive tokens of one writer. Groups never share a row.
 All lanes take part in the subgroup reduction, including lanes with a zero contribution.

@@ -8,6 +8,7 @@
 
 #include "common/arch_runtime.cuh"
 #include "common/arm_switch.cuh"
+#include "common/readout_epsilon.cuh"
 #include "plan/environment.h"
 #include "plan/prefill/contract.h"
 #include "plan/prefill_arms.h"
@@ -82,9 +83,8 @@ blackwell::Destination destination(const Tensor& y, int device, std::int64_t bat
 void run(Tensor num, Tensor den, Tensor y, double eps, std::vector<std::int64_t> descriptor) {
   const auto device = check_arch_table(num, "readout num");
   const DeviceGuard guard(device);
-  STD_TORCH_CHECK(
-      eps >= std::numeric_limits<float>::min() && eps <= std::numeric_limits<float>::max(),
-      "readout eps must be in the positive normal FP32 range");
+  STD_TORCH_CHECK(readout_epsilon_fits(eps),
+                  "readout eps must be positive normal FP32 and round below 2^103");
   const auto facts = plan::checked_descriptor<plan::prefill::Kernel>(descriptor, device, "readout");
   const auto [arm, tokens, channels, terms, sms] = plan::readout_call(facts);
   const auto dims = num.sizes();

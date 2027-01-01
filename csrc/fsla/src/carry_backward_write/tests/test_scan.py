@@ -117,6 +117,32 @@ def test_loss_on_tail_only():
     assert torch.equal(dw[0], expected)
 
 
+def test_single_row_tail_then_full_window():
+    window = 4096
+    logical = 2 * window + 1
+    made = _draw((16, 16, 16), 72, 3, logical)
+    dn, dd, dw, dv = _terms(made)
+    # Reverse visits the one-row tail first. The middle window cancels half its contribution.
+    for row, gain in ((2 * window, 1), (window, -0.5)):
+        dn[0, 0, row, 0] = gain
+        dn[0, 0, row, -1] = -0.5 * gain
+        dd[0, 0, row] = -0.5 * gain
+    backward.bind_carry_backward_write(made, dn, dd, dw, dv, None, order=(2, 1, 0), logical_tokens=logical)()
+
+    # Read terms weigh 1, 2 and 4. The writer dot including signed mass is 1 + 1 - 0.5.
+    leaves = made.routes.topology.N
+    values = torch.full_like(dv, 5)
+    digits = torch.full_like(dw[0], 3)
+    for start, gain in ((0, 0.5), (window, 1)):
+        rows = slice(start, start + window)
+        values[0, rows, 0, 0] += 7 * gain * leaves
+        values[0, rows, 0, -1] -= 0.5 * 7 * gain * leaves
+        digits[0, 0, rows] += 1.5 * 7 * gain * (leaves // 16)
+    assert torch.equal(dv, values)
+    for plane in dw:
+        assert torch.equal(plane, digits)
+
+
 def test_writer_zero_keeps_structural_gradient_and_distinct_channels():
     from fsla.operands.masks import PREFILL, Masks, density_of_masks, pack_tokens
 

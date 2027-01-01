@@ -283,3 +283,36 @@ def test_training_peak_covers_requested_bytes_and_unique_workspace_storage(monke
     unique = {t.untyped_storage().data_ptr(): t.untyped_storage().nbytes() for t in (y, *grads)}
     assert samples and max(samples) - baseline <= peak
     assert sum(unique.values()) <= peak <= budget, (peak, budget)
+
+
+def test_gain_free_training_differentiates_every_trainable_parameter():
+    term = fsla.RoutingTerm((fsla.softmax(), fsla.softmax()), gain=False)
+    layer = fsla.FSLA(fsla.Routing((16, 16), term, (term,)), hidden_size=64, num_heads=2, d_v=32).cuda()
+    x = torch.randn(2, 65, 64, device="cuda", dtype=torch.bfloat16)
+    y, _ = layer(x)
+    gradients = torch.autograd.grad(y, tuple(layer.parameters()), torch.randn_like(y))
+    assert all(g.numel() and torch.isfinite(g).all() for g in gradients)
+
+
+def test_output_weight_pullback_fits_budget_with_a_batch_pitched_cotangent():
+    term = fsla.RoutingTerm((fsla.softmax(),))
+    layer = fsla.FSLA(fsla.Routing((16,), term, (term,)), hidden_size=2048, num_heads=1, d_v=8).cuda()
+    layer.requires_grad_(False)
+    weight = layer.o_proj.weight.requires_grad_()
+    x = torch.randn(2, 64, 2048, device="cuda", dtype=torch.bfloat16)
+    dy = torch.randn(2, 65, 2048, device="cuda", dtype=torch.bfloat16)[:, :64]
+
+    def run(gradient):
+        y, _ = layer(x)
+        return y, torch.autograd.grad(y, weight, gradient)[0]
+
+    with _observe_execution() as observed:
+        _, expected = run(dy.contiguous())
+    (context, strategy, _), = observed
+    budget = fsla.working_memory_bytes(context, strategy)
+    torch.cuda.synchronize()
+    baseline = torch.cuda.memory_stats()["requested_bytes.all.current"]
+    torch.cuda.reset_peak_memory_stats()
+    y, actual = run(dy)
+    assert torch.cuda.memory_stats()["requested_bytes.all.peak"] - baseline <= budget
+    assert y.shape == x.shape and torch.equal(actual, expected)

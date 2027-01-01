@@ -93,8 +93,11 @@ def _step_storage(context, shape, sizes):
 def _workspace(c, sequences, heads, logical, segmented):
     from fsla.ops._ext import device_index
 
-    return backward.workspace_for(c.training.layout, c.masked, sequences, heads, c.hidden_width,
-                                  c.value_width, logical, segmented, c.training.edges, device_index(c.device))
+    try:
+        return backward.workspace_for(c.training.layout, c.masked, sequences, heads, c.hidden_width,
+                                      c.value_width, logical, segmented, c.training.edges, device_index(c.device))
+    except backward.GeometryTooLarge as error:
+        raise _StepTooLarge(str(error)) from error
 
 
 def _scan_peak(c, p, read_first, *, budget=None, visits=None):
@@ -195,27 +198,27 @@ def _training_base(c, strategy, p, sizes):
         retained = 0
         live = operands + joint + writers * density
     forward = vectors + max(live + forward_state + max(counts + copy, workspace + factors), retained + result)
-    projection = vectors + result + training.output_weight
-    fixed = retained + projection + vectors + training.accumulation if training.edges else projection
-    return forward, fixed
+    # Linear backward can pack a strided output cotangent. This copy dies before the attention pullback.
+    projected = retained + vectors + result + training.output_weight + (vectors if training.edges else 0)
+    return forward, projected + result, projected + training.accumulation
 
 
 def training_bytes(c: ExecutionContext, strategy: ForwardStrategy, p: _StepShape, sizes=None) -> tuple[int, int, int]:
     """Minimum forward, read-first and write-first peaks before any optional scratch expansion."""
-    forward, fixed = _training_base(c, strategy, p, sizes)
+    forward, projection, fixed = _training_base(c, strategy, p, sizes)
     training = c.training
     if not training.edges:
-        return forward, fixed, fixed
+        return forward, projection, projection
     read_first = fixed + max(_scan_peak(c, p, True), training.returned)
     write_first = fixed + max(_scan_peak(c, p, False), training.returned)
-    return forward, read_first, write_first
+    return forward, max(projection, read_first), max(projection, write_first)
 
 
 def training_schedule(c: ExecutionContext, strategy: TrainingStrategy, p: _StepShape) -> tuple[int, dict]:
     """Freeze per-visit workspace choices before production. Keep tensor allocation in the ops."""
-    forward, fixed = _training_base(c, strategy.forward, p, None)
+    forward, projection, fixed = _training_base(c, strategy.forward, p, None)
     read_first = isinstance(strategy.backward, ReadFirst)
-    minimum = max(forward, fixed)
+    minimum = max(forward, projection)
     if c.training.edges:
         minimum = max(minimum, fixed + max(c.training.returned, _scan_peak(c, p, read_first)))
     budget = strategy.memory_budget_bytes if strategy.memory_budget_bytes is not None else minimum
