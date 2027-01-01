@@ -302,12 +302,18 @@ join after publication, readout and fold, including empty and unassigned ranks.
 ## Storage and register grants
 
 Use CarryBlock::Teams for launch, occupancy and admission in all three passes.
-Its 896 threads enter at 72 registers each. Digit groups return registers
-to reach 40 per thread, and value groups return registers to reach 64.
-For descending execution, digit groups return eight more per thread
-so value groups can retain the entry grant for paired FP32 seeds.
-The producer and expansion groups take 96 each. The total after redistribution
-is 63,488 of the 64,512 entry registers.
+Its 896 threads enter at 72 registers each. The four producers receive 96
+per thread. Each role below has eight warps. All three allocations use
+63,488 of the 64,512 entry registers.
+
+| Pass | Digits | Values | Arithmetic |
+|---|---:|---:|---:|
+| Forward | 40 | 64 | 96 |
+| Ascending | 32 | 64 | 104 |
+| Descending | 32 | 72 | 96 |
+
+The ascending arithmetic ranks retain the leading factors across a rectangle.
+The descending value ranks retain the entry grant for paired FP32 seeds.
 
 Keep the 16 KiB control prefix and 92 KiB reservation for image and routes.
 The next 4 KiB contain 1 KiB of selectors, 1 KiB of coordinates and eight

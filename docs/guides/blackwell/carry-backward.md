@@ -116,11 +116,19 @@ per assigned token. Arithmetic lanes retain their mapping for the phase.
 A signed selector is part of the same port as its value and coefficient operands.
 Its writer waits for the previous port completion before replacing it.
 
-A rank reloads the read scales once per stripe. Bring in the entire 16-column result
-with one tensor load. Dequantize a leading byte before multiplying it by the signed
-channel dot. Hold all sixteen sums in registers. For a partially active vector use
-its four-bit mask to address the reduction dispatch. The empty case issues no add
-and the full case issues one vector add.
+A rank loads the read scales once per stripe. After the first channel MMA
+group starts and the raw landing arrives, unpack and scale the 16 leading
+digits once per rectangle. Keep those FP32 factors and the 16 leading sums
+across the remaining tensor completions. Each line captures 16 columns in
+one tensor load. Preserve the order of the four independent dot chains.
+
+Shift one secondary contribution into the last of four registers after each
+line. A full batch produces four consecutive columns. The secondary origin
+is aligned to the rectangle height and the batch advances by four columns.
+Select the corresponding four support bits for each write. One- and two-line
+batches use the final one or two registers, clipped to that many bits.
+Only a full nibble can issue an aligned vector reduction. Other nibbles
+write just the supported scalars, including supported zero-valued digits.
 
 ## Descending execution
 

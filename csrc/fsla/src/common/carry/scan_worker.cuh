@@ -231,14 +231,21 @@ struct Contraction {
         ops::after_tensor_handoff();
         ops::TensorWords8 coefficients{};
         if (active) {
+          Secondary group;
           const auto mass = ops::smem_addr(&arena) + Image::kMass + 4 * (first + offset);
 #pragma unroll 1
           for (unsigned j = 0; j < steps; j += 16) {
             const auto column = (offset + j) / 16;
             const auto value = gradient.line(bank + (rank << 21) + j, mass + 4 * j,
                                              __uint_as_float(scalar), column, coefficients);
-            if constexpr (Depth > 1) second.add(column, value);
+            if constexpr (Depth > 1) {
+              if constexpr (Reverse)
+                second.add(column, value);
+              else
+                group.push(value);
+            }
           }
+          if constexpr (Depth > 1 && !Reverse) group.drain(second, offset / 16, steps / 16);
         }
         if constexpr (Reverse) {
           ops::write_tensor_words({z + phase.control.w + (rank << 21)}, coefficients);

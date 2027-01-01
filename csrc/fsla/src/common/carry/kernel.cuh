@@ -225,16 +225,22 @@ __device__ __forceinline__ void execute(const Arguments& args) {
   };
   // The two value and two expansion groups also own state I/O. The
   // two digit groups only participate in its phase joins.
+  //: Scan digit ranks return an extra grant to their matching group.
+  //: Ascending keeps the rectangle live and descending stages signed seeds.
+  constexpr int extra = Teams::kRegisters - Teams::kValueGrant;
+  constexpr int digits = Teams::kDigitGrant - (Scan ? extra : 0);
+  constexpr int values = Reverse ? Teams::kRegisters : Teams::kValueGrant;
+  constexpr int compute = Teams::kComputeGrant + (Scan && !Reverse ? extra : 0);
+  static_assert(digits + values + compute
+                == Teams::kDigitGrant + Teams::kValueGrant + Teams::kComputeGrant);
   if (warp >= Teams::kDigits) {
-    //: The signed seed pair occupies twice as many vector registers.
-    constexpr int returned = Teams::kRegisters - Teams::kValueGrant;
-    ops::registers_down<Teams::kDigitGrant - (Reverse ? returned : 0)>();
+    ops::registers_down<digits>();
     serve(std::integral_constant<Role, Role::kDigits>{});
   } else if (warp >= Teams::kValues && warp < Teams::kExpand) {
-    if constexpr (!Reverse) ops::registers_down<Teams::kValueGrant>();
+    if constexpr (values < Teams::kRegisters) ops::registers_down<values>();
     serve(std::integral_constant<Role, Role::kValues>{});
   } else if (warp >= Teams::kExpand) {
-    ops::registers_up<Teams::kComputeGrant>();
+    ops::registers_up<compute>();
     serve(std::integral_constant<Role, Role::kExpand>{});
   } else {
     ops::registers_up<Teams::kComputeGrant>();

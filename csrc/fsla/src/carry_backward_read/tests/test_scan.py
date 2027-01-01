@@ -98,6 +98,32 @@ def test_channel_slices_mass_once_and_distinct_terms(widths, channels, terms):
             assert torch.equal(plane[:, term], torch.full_like(plane[:, term], expected))
 
 
+def test_secondary_groups_preserve_structural_support():
+    made = _example((16, 16), 64)
+    live = torch.ones((1, 64, 1, 16), dtype=torch.bool, device="cuda")
+    # Distinct masks in each quartet, including one supported zero-valued byte.
+    row = torch.arange(64, device="cuda")[:, None]
+    bit = torch.arange(4, device="cuda")
+    for group in range(4):
+        live[0, :, 0, 4 * group:4 * group + 4] = (((row + group) >> bit) & 1).bool()
+    live[..., 0] = True
+    live[:, 61:] = False
+    secondary = made.routes.read[1].data
+    secondary.masked_fill_(~live.transpose(1, 2), 0)
+    secondary[..., 0] = 0
+    for block in (*made.routes.read, *made.routes.write):
+        block.data[:, :, 61:] = 0
+        block.scale[:, :, 61:] = 0
+    made.values[:, 61:] = 0
+    masks = Masks(PREFILL, ((None, pack_tokens(live)),), (None, None))
+    active = Produced(made.routes, made.values, masks, density_of_masks(made.routes, masks), None, None, None)
+    first, second = _replay(active, (0, 1), 61)
+    expected = 3.0 + 4.0 * live.transpose(1, 2).float()
+    assert torch.equal(second, expected)
+    nonzero = (secondary != 0).sum(dim=-1, keepdim=True)
+    assert torch.equal(first, (3.0 + 0.25 * nonzero.float()).expand_as(first))
+
+
 def test_live_zero_and_inactive_neighbor():
     made = _example((16,), 64, tokens=256)
     # Both stored bytes are immaterial for this derivative. Only the first zero is active.

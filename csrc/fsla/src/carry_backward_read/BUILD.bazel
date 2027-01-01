@@ -54,18 +54,18 @@ kernel_checks(
     allow = [
         allow(
             "loop_convergence",
-            count + extra,
+            count,
             "Digit and value roles rejoin separately after transfer and publication. Arithmetic ranks rejoin after scalar and vector support guards.",
             where = {"levels": [levels], "share": [share]},
         )
-        for levels, count in [(1, 20), (2, 26), (3, 30), (4, 34)]
-        for share, extra in [(32, 0), (64, 4)]
+        for levels, narrow, wide in [(1, 20, 24), (2, 26, 30), (3, 30, 34), (4, 34, 32)]
+        for share, count in [(32, narrow), (64, wide)]
     ] + [
         allow(
             "branch_around_access",
             1,
             "PTX predicates the isolated scalar gradient reduction. The assembler branches around it to leave an inactive destination untouched.",
-            where = {"levels": [2, 3]},
+            where = {"levels": [3]},
         ),
         allow("expansion_slow_call", 2, "Two TMEM deallocation guardrail traps are on the exit error path."),
         allow("load_in_trip", 2, "Both seed vectors refill ahead. The same-trip consumers are backedge register moves after the previous row stores."),

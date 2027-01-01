@@ -51,6 +51,26 @@ struct Target {
   }
 };
 
+//: A batch covers one, two or four secondary columns. Keep the newest
+//: value in the last register so short batches need no indexed storage.
+struct Secondary {
+  float values[4]{};
+
+  __device__ void push(float value) {
+    static_for<3>([&](auto i) { values[i] = values[i + 1]; });
+    values[3] = value;
+  }
+
+  __device__ void drain(Target dst, unsigned column, unsigned count) const {
+    const unsigned mask = (dst.bits >> column) & ((1u << count) - 1);
+    const float packed[4] = {count == 4   ? values[0]
+                             : count == 2 ? values[2]
+                                          : values[3],
+                             count == 4 ? values[1] : values[3], values[2], values[3]};
+    Target{dst.base + column, mask}.vector(packed);
+  }
+};
+
 template <int Depth, bool Reverse>
 struct Gradient {
   static constexpr int kLine = plan::CarryBlock::kPacket;
@@ -58,6 +78,7 @@ struct Gradient {
   static constexpr int kOther = Depth > 2 ? Depth - 2 : 1;
 
   float leading[kLine];
+  float factors[kLine];
   uint4 digits;
   float scale, product, secondary_scale;
   ops::SmemAddr secondary;
@@ -71,6 +92,9 @@ struct Gradient {
     if constexpr (Reverse || Depth > 1) {
       digits = ops::load_shared_v4(row + kLeading * stride);
       scale = weights[kLeading] * (1.0f / 255);
+      if constexpr (!Reverse) {
+        static_for<kLine>([&](auto i) { factors[i] = factor(i); });
+      }
     }
     if constexpr (Depth > 1) {
       secondary_scale = weights[kLeading - 1] * (1.0f / 255);
@@ -84,6 +108,11 @@ struct Gradient {
         product *= other[j];
       });
     }
+  }
+
+  __device__ float factor(unsigned i) const {
+    const auto byte = (carry::member(digits, i / 4) >> (8 * (i % 4))) & 255;
+    return float(byte) * scale;
   }
 
   //: Capture all sixteen columns together. Four dot chains use the dequantized leading digits.
@@ -111,8 +140,8 @@ struct Gradient {
         const float z = fmaf(dd, __uint_as_float(carry::member(scalar, i)), values.values[n]);
         leading[n] = fmaf(z, multiplier, leading[n]);
         if constexpr (Depth > 1) {
-          const auto byte = (carry::member(digits, n / 4) >> (8 * (n % 4))) & 255;
-          dot[i % 4] = fmaf(z, float(byte) * scale, dot[i % 4]);
+          const float weight = Reverse ? factor(n) : factors[n];
+          dot[i % 4] = fmaf(z, weight, dot[i % 4]);
         }
       });
     });
