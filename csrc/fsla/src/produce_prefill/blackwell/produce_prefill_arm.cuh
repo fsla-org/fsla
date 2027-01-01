@@ -110,12 +110,12 @@ __device__ __forceinline__ void prefill_cta(const Arguments& args, int thread, u
   }
 }
 
-template <int kCc, int SaveForBackward>
+template <int kCc, int save_for_backward>
 __global__ __launch_bounds__(kThreads, 1) void produce_prefill_kernel(
     const __grid_constant__ Arguments args) {
   using Bt = arch::BuildTag<arch::Build{kCc}>;
   const int thread = static_cast<int>(threadIdx.x);
-  prefill_cta<Bt, SaveForBackward>(args, thread, blockIdx.x);
+  prefill_cta<Bt, save_for_backward>(args, thread, blockIdx.x);
 }
 
 template <int SaveForBackward>
