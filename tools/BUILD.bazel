@@ -57,6 +57,11 @@ tool_run(
     tools = {"//bazel:clang_format": "--clang-format"},
 )
 
+tool_run(
+    name = "release",
+    tool = "tools/release.py",
+)
+
 #: THE WHEELS' CHECK (`bazel run //tools:wheels -- --check dist`): on the graph's environment, handed the graph's pinned uv
 #: (`--uv`) for the scratch venv it makes, never a `uv` found on PATH
 tool_run(

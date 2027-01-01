@@ -1,0 +1,6 @@
+{"python": "3.11"}
+{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/guides/examples.md"}
+{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/specs/interface/execution.md"}
+{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/specs/state/format.md"}
+{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "ba66081bbebd7f49", "target": "fsla/__init__.py::InfeasibleStrategy"}
+{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "tests/integration/stateful_layer.py"}
