@@ -190,10 +190,12 @@ def _normalize(fact: Fact, value, where: str):
 
 def warpline_facts_dir() -> Path:
     """The directory of warpline's hardware facts (`warpline/facts`) in the pinned module, where the registry's filegroup
-    stages `@warpline//:facts_files`: under an action's execution root (`external/warpline+`), beside this tree in a runfiles
+    stages `@warpline//:facts_files`: under an action's execution root (`external/warpline+`), in an instrument's
+    tree (`external/warpline`, its repository name), beside this tree in a runfiles
     tree (`<runfiles>/warpline+`: a timing bundle's), or in a test's runfiles (`$TEST_SRCDIR/warpline+`: a test tier runs a
     copy of the tree)."""
-    roots = [ROOT.parent / "external" / "warpline+", ROOT.parent.parent / "warpline+"]
+    roots = [ROOT.parent / "external" / "warpline+", ROOT.parent / "external" / "warpline",
+             ROOT.parent.parent / "warpline+"]
     if "TEST_SRCDIR" in os.environ:
         roots.append(Path(os.environ["TEST_SRCDIR"]) / "warpline+")
     for root in roots:
