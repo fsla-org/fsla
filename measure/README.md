@@ -130,12 +130,13 @@ logical inputs and seeded BF16 output gradient over all tokens. Its FP64 referen
 observed execution plan. Tests with forced scan orders, perturbed biases and final-window
 losses exercise separate stress cases.
 
-Training memory records use `training-peak/v2`. The per-order estimates describe the
-minimum scratch plans. `workspace_budget_bytes` is the whole-call bound. The reported
+Training memory records use `training-peak/v3`. The selected `forward_order`, `backward_order`
+and `scan_order` share one geometry. The per-scan estimates describe the chosen backward
+traversal at minimum scratch. `workspace_budget_bytes` is the whole-call bound. The reported
 `working_memory_bytes` describes the chosen allocations, including any optional scratch.
 Measured allocator peaks remain separate.
 
-The training descriptors are owed. These targets propagate missing coverage at eager setup.
+Missing training descriptors are reported at eager setup.
 All three phases use the standard independent timing protocol with CUDA graph replay.
 Before admitting a numerical implementation, check replay against eager calls with changing
 inputs or cotangents. No training entry uses the inference memory session.

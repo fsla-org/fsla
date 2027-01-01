@@ -4,7 +4,7 @@
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/specs/interface/bundle.md"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/specs/interface/execution.md"}
-{"pinned_at": "683240b6c035", "reviewed": true, "sha256": "7035eda39010ff60", "target": "docs/specs/interface/execution.md#workspace-allowances"}
+{"pinned_at": "2c3fa8f71c83", "reviewed": true, "sha256": "cf6e083b18dcf7cf", "target": "docs/specs/interface/execution.md#workspace-allowances"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/specs/precision/lo-plane.md"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "fsla/execution/training.py"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "fsla/ops/backward.py"}

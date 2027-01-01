@@ -69,7 +69,8 @@ def test_shape_admission_visits_tail_before_production(monkeypatch):
     layer = _layer()
     x = torch.ones(1, 65, 16, dtype=torch.bfloat16)
     context = replace(context_of(layer, x, stateful=False, output="full"), window=64)
-    layer.execution = lambda _: fsla.TrainingStrategy(fsla.HeadFirst(max_heads=2, max_tokens=64), fsla.ReadFirst())
+    layer.execution = lambda _: fsla.TrainingStrategy(fsla.HeadFirst, fsla.TokenFirst, fsla.ReadFirst,
+                                                    max_heads=2, max_tokens=64)
     monkeypatch.setattr(training, "device_index", lambda _: 0)
     for name in ("prefill_descriptor", "_prefill_descriptor"):
         monkeypatch.setattr(training, name, lambda *args, **kwargs: SimpleNamespace(words=()))
@@ -119,11 +120,11 @@ def test_scan_peak_prices_boundaries_and_releases_each_completed_range(monkeypat
         return 256, 64 * (2 * (512 + 2 * 4) + 2 * 64 + 2 * 4)
 
     monkeypatch.setattr(memory, "step_bytes", single_window_only)
-    forward, ascending, descending = memory.training_bytes(c, strategy, shape)
+    cheapest = fsla.TrainingStrategy(fsla.HeadFirst, fsla.HeadFirst, fsla.WriteFirst, max_tokens=64)
+    forward, ascending, descending = memory.training_bytes(c, cheapest, shape)
     assert forward < descending < ascending
-    cheapest = fsla.TrainingStrategy(strategy, fsla.WriteFirst())
     assert memory.working_memory_bytes(c, cheapest) == descending
-    assert memory.working_memory_bytes(c, fsla.TrainingStrategy(strategy, fsla.ReadFirst())) == ascending
+    assert memory.working_memory_bytes(c, replace(cheapest, scan=fsla.ReadFirst)) == ascending
     assert fsla.minimize_working_memory()(c) == replace(cheapest, memory_budget_bytes=descending)
     assert fsla.maximize_tokens_within_budget(descending)(c) == replace(cheapest, memory_budget_bytes=descending)
     with pytest.raises(TypeError, match="TrainingStrategy"):
@@ -382,7 +383,7 @@ def test_selector_prices_minima_then_uses_only_selected_budget(monkeypatch):
     layer = _layer()
     x = torch.empty(1, 129, 16, dtype=torch.bfloat16)
     c = replace(context_of(layer, x, stateful=False, output="full"), window=64,
-                training=TrainingStorage(layer.routing.layout(), 1, 4 * x.numel(), x.nbytes, 0))
+                training=TrainingStorage(layer.routing.layout(), 1, 0, 0, 0))
     calls = []
 
     def choose(limit):
@@ -393,10 +394,9 @@ def test_selector_prices_minima_then_uses_only_selected_budget(monkeypatch):
     monkeypatch.setattr(memory, "_workspace", lambda *_: adaptive)
     monkeypatch.setattr(memory, "step_bytes", lambda context, length: (128, 1024 * context.write_heads * length))
     minimum = fsla.minimize_working_memory(min_tokens=64, min_heads=2)(c)
-    forward = minimum.forward
-    shape = _shape(c, forward)
+    shape = _shape(c, minimum)
     assert not calls
-    f, r, w = memory.training_bytes(c, forward, shape)
+    f, r, w = memory.training_bytes(c, minimum, shape)
     floor = max(f, min(r, w))
     assert minimum.memory_budget_bytes == floor
     assert memory.working_memory_bytes(c, minimum) == floor
@@ -408,7 +408,7 @@ def test_selector_prices_minima_then_uses_only_selected_budget(monkeypatch):
     budget = 2**25
     explicit = fsla.maximize_tokens_within_budget(budget)(c)
     assert explicit.memory_budget_bytes == budget and not calls
-    peak, visits = memory.training_schedule(c, explicit, _shape(c, explicit.forward))
+    peak, visits = memory.training_schedule(c, explicit, _shape(c, explicit))
     assert peak == budget and len(calls) == 1
     assert visits[1, 3, 0, False].producer.reserved == calls[0]
     monkeypatch.setattr(memory, "_workspace", lambda *_: _requirements(producer=8))
@@ -466,7 +466,7 @@ def test_output_weight_only_budget_reserves_strided_cotangent_pack(monkeypatch):
     c = replace(context_of(layer, x, stateful=False, output="full"), window=64,
                 training=TrainingStorage(layer.routing.layout(), 0, 0, 0, weight.nbytes))
     monkeypatch.setattr(memory, "step_bytes", lambda *_: (256, 8192))
-    choice = fsla.TrainingStrategy(fsla.HeadFirst(), fsla.ReadFirst())
+    choice = fsla.TrainingStrategy(fsla.HeadFirst, fsla.HeadFirst, fsla.ReadFirst)
     peak = 2 * 64 * 8 * 2 + 2 * x.nbytes + weight.nbytes
     assert fsla.working_memory_bytes(c, choice) == peak
     assert fsla.minimize_working_memory(min_tokens=64, min_heads=1)(c).memory_budget_bytes == peak
@@ -480,7 +480,7 @@ def test_training_search_reduces_the_block_only_for_native_geometry_refusals(mon
     layer = _layer()
     x = torch.empty(1, 64, 16, dtype=torch.bfloat16)
     c = replace(context_of(layer, x, stateful=False, output="full"), device=torch.device("cuda:0"), window=64,
-                training=TrainingStorage(layer.routing.layout(), 1, 4 * x.numel(), x.nbytes, 0))
+                training=TrainingStorage(layer.routing.layout(), 1, 0, 0, 0))
     monkeypatch.setattr(memory, "step_bytes", lambda *_: (128, 65536))
     desc = SimpleNamespace(device=0, words=())
     native = SimpleNamespace(produce_prefill_backward_bytes=lambda *_: [])
@@ -493,7 +493,7 @@ def test_training_search_reduces_the_block_only_for_native_geometry_refusals(mon
 
     monkeypatch.setattr(backward, "workspace_for", query)
     choose = fsla.maximize_tokens_within_budget(2**25)
-    assert choose(c).forward.max_heads == c.write_heads - 1
+    assert choose(c).max_heads == c.write_heads - 1
     with pytest.raises(fsla.InfeasibleStrategy):
         fsla.maximize_tokens_within_budget(2**25, min_heads=c.write_heads)(c)
 
@@ -503,3 +503,69 @@ def test_training_search_reduces_the_block_only_for_native_geometry_refusals(mon
     native.produce_prefill_backward_bytes = unsupported
     with pytest.raises(KernelNotBuilt):
         choose(c)
+
+
+@pytest.mark.parametrize("batch,heads,limit", [(2, 5, 2), (3, 2, 4)])
+@pytest.mark.parametrize("scan", [fsla.ReadFirst, fsla.WriteFirst])
+def test_token_first_accounts_for_all_pending_blocks_and_one_local_input_gradient(monkeypatch, batch, heads, limit, scan):
+    from fsla.execution.context import TrainingStorage
+    from fsla.execution.geometry import _shape
+
+    layer = _layer()
+    x = torch.empty(batch, 145, 16, dtype=torch.bfloat16)
+    c = replace(context_of(layer, x, stateful=False, output="full"), window=64, write_heads=heads,
+                training=TrainingStorage(layer.routing.layout(), 1, 0, 0, 0))
+    choice = fsla.TrainingStrategy(fsla.HeadFirst, fsla.TokenFirst, scan, max_tokens=64, max_heads=limit)
+    shape = _shape(c, choice)
+    blocks = shape.blocks(batch, heads)
+    monkeypatch.setattr(memory, "_workspace", lambda *_: _requirements(producer=2**22))
+    retained = 0
+    expected = 0
+    dr, dw = 4 * sum(c.widths) * c.read_terms, 4 * (sum(c.widths) + c.value_width)
+    for opening, ascending in ((True, scan is fsla.ReadFirst), (False, scan is fsla.WriteFirst)):
+        boundary = batch * heads * (c.state_bytes_per_head if ascending else 4 * 256 * (c.value_width + 1))
+        ranges = shape.bounds(c.length)
+        for lo, hi in ranges if ascending else reversed(ranges):
+            for block in blocks:
+                rows = (block.batch[1] - block.batch[0]) * (block.heads[1] - block.heads[0]) * 64
+                retained += rows * (dr if ascending else dw)
+                if not opening:
+                    dx = x.nbytes + 4 * batch * (hi - lo) * x.shape[2]
+                    expected = max(expected, boundary + retained + dx + 2**22)
+                    retained -= rows * (dr + dw)
+    assert retained == 0
+    read_first = scan is fsla.ReadFirst
+    assert memory._scan_peak(c, shape, read_first, token_first=True) == expected
+    assert memory._scan_peak(c, shape, read_first, token_first=True, visits={}, budget=expected) == expected
+
+
+def test_training_selector_optimizes_all_three_axes_under_shared_bounds(monkeypatch):
+    from fsla.execution.context import TrainingStorage
+
+    layer = _layer()
+    x = torch.empty(1, 257, 2048, dtype=torch.bfloat16)
+    c = replace(context_of(layer, x, stateful=False, output="projected"), window=64, hidden_width=2048,
+                training=TrainingStorage(layer.routing.layout(), 1, 0, 0, 0))
+    monkeypatch.setattr(memory, "_workspace", lambda *_: _requirements())
+    monkeypatch.setattr(memory, "step_bytes", lambda context, length: (128, 1024 * context.write_heads * length))
+    candidates = []
+    for span in (64, 128, 192, 256, 257):
+        for heads in (2, 3):
+            for forward in (fsla.HeadFirst, fsla.TokenFirst):
+                for reverse in (fsla.HeadFirst, fsla.TokenFirst):
+                    for scan in (fsla.ReadFirst, fsla.WriteFirst):
+                        choice = fsla.TrainingStrategy(forward, reverse, scan, max_tokens=span, max_heads=heads)
+                        candidates.append((fsla.working_memory_bytes(c, choice), span, heads))
+    minimum = min(cost for cost, _, _ in candidates)
+    selected = fsla.minimize_working_memory(min_heads=2, min_tokens=64)(c)
+    assert selected.forward is fsla.HeadFirst and selected.backward is fsla.TokenFirst
+    assert selected.memory_budget_bytes == fsla.working_memory_bytes(c, selected) == minimum
+    for budget in {minimum, max(cost for cost, _, _ in candidates), minimum + 2**19}:
+        fit = fsla.maximize_tokens_within_budget(budget, min_heads=2, min_tokens=64)(c)
+        assert (fit.max_tokens or c.length, fit.max_heads or 3) == max(
+            (span, n) for cost, span, n in candidates if cost <= budget)
+        assert fsla.working_memory_bytes(c, fit) <= budget
+    with pytest.raises(fsla.InfeasibleStrategy):
+        fsla.maximize_tokens_within_budget(minimum - 1, min_heads=2, min_tokens=64)(c)
+    with pytest.raises(fsla.InfeasibleStrategy):
+        fsla.working_memory_bytes(c, replace(selected, memory_budget_bytes=minimum - 1))

@@ -108,7 +108,8 @@ def test_every_plan_of_a_sweep_covers_each_write_head_once_in_contiguous_blocks_
 def test_selector_sees_one_context_and_returns_an_immutable_choice():
     layer = _host_layer()
     assert fsla.ForwardStrategy == fsla.HeadFirst | fsla.TokenFirst
-    assert fsla.BackwardStrategy == fsla.ReadFirst | fsla.WriteFirst
+    assert fsla.ScanOrder == type[fsla.ReadFirst] | type[fsla.WriteFirst]
+    assert fsla.TraversalOrder == type[fsla.HeadFirst] | type[fsla.TokenFirst]
     assert fsla.ExecutionStrategy == fsla.ForwardStrategy | fsla.TrainingStrategy
     assert layer.execution is fsla.default_execution
     context = context_of(layer, torch.empty(2, 300, 32, dtype=torch.bfloat16), stateful=False, output="full")

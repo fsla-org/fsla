@@ -99,13 +99,14 @@ def describe(subject, fx: dict, launch: Launch, selections: list) -> tuple[Launc
         launch = replace(launch, call=_consistent(launch.call, selections[0]))
     layer, cell = fx["training_layer"], fx["cell"]
     plan = _plan(context, strategy, shape)
-    forward, read, write = training_bytes(context, strategy.forward, shape)
+    forward, read, write = training_bytes(context, strategy, shape)
     return launch, {
         **plan,
-        "working_memory_model": "training-peak/v2", "estimated_forward_bytes": forward,
+        "working_memory_model": "training-peak/v3", "estimated_forward_bytes": forward,
         "workspace_budget_bytes": strategy.memory_budget_bytes or plan["working_memory_bytes"],
         "estimated_read_first_bytes": read, "estimated_write_first_bytes": write,
-        "forward_order": type(strategy.forward).__name__, "scan_order": type(strategy.backward).__name__,
+        "forward_order": strategy.forward.__name__, "backward_order": strategy.backward.__name__,
+        "scan_order": strategy.scan.__name__,
         "workload": "training", "scope": subject.level, "phase": phase, "training_saves": True,
         "retained_graph": retained, "optimizer": False, "gradient_accumulation": False,
         "edges": context.training.edges, "output_projection": True, "input_projection": True,

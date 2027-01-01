@@ -19,8 +19,8 @@ class TrainingStorage:
     """Whole-call storage outside the block schedule. FP32 results reuse their accumulator."""
     layout: RouterLayout
     edges: int
-    accumulation: int
-    returned: int
+    parameter_accumulation: int
+    parameter_casts: int
     output_weight: int
 
 

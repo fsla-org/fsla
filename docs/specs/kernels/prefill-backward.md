@@ -35,8 +35,9 @@ The full endpoint applies an ordinary differentiable linear projection after the
 existing zero-padded weight. The projected endpoint returns the vectors. The continuation is empty.
 
 Unrequested gradients return None. A requested zero derivative is a zero tensor. Compute input
-gradients through frozen projections. Accumulate in FP32 across all ranges, casting once per input
-at the boundary. A projection-only gradient needs vectors but no inner saves. Never retain a mutable
+gradients through frozen projections. Accumulate parameters across ranges in FP32. Accumulate each
+hidden row in FP32 across all writer blocks before casting it once. The backward traversal
+determines whether a completed token range or the whole gradient is converted. A projection-only gradient needs vectors but no inner saves. Never retain a mutable
 state as a past snapshot. Keep tensors in save_for_backward so PyTorch can check versions and
 replay a retained graph. Each reverse execution allocates fresh private states and destinations.
 

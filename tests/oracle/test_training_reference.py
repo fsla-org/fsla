@@ -22,8 +22,8 @@ def _fixed_reference(call, strategy=None):
     """Exercise reference arithmetic independently of the native selector's scratch requirements."""
     context = context_of(call.data.layer, call.data.x, stateful=False, output="full")
     if strategy is None:
-        strategy = fsla.TrainingStrategy(fsla.HeadFirst(), fsla.ReadFirst())
-    call.selection = (context, strategy, _shape(context, strategy.forward))
+        strategy = fsla.TrainingStrategy(fsla.HeadFirst, fsla.HeadFirst, fsla.ReadFirst)
+    call.selection = (context, strategy, _shape(context, strategy))
     result, _ = training.reference(call)
     return result
 
@@ -82,7 +82,7 @@ def test_one_token_reference_projects_only_logical_channels():
 def test_tail_only_reference_accumulates_every_writer_across_the_selected_cut():
     """Each writer contributes one identical term to the first hidden channel."""
     window = window_of()
-    strategy = fsla.TrainingStrategy(fsla.TokenFirst(max_tokens=window, max_heads=1), fsla.WriteFirst())
+    strategy = fsla.TrainingStrategy(fsla.TokenFirst, fsla.HeadFirst, fsla.WriteFirst, max_tokens=window, max_heads=1)
     term = fsla.RoutingTerm((fsla.softmax(),), gain=False)
     layer = fsla.FSLA(fsla.Routing((2,), term, (term,)), hidden_size=16, num_heads=2, d_v=5).cuda()
     with torch.no_grad():

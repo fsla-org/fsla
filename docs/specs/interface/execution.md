@@ -20,10 +20,10 @@ input strides and base address modulo 16, value widths
 forward or `projected` for the endpoint before the output projection. `stateful` records a supplied live state.
 The selector returns one immutable `ExecutionStrategy`. For inference it returns a
 `ForwardStrategy`, either `HeadFirst` or `TokenFirst`. For a call with `context.training` set
-it returns `TrainingStrategy(forward, backward, memory_budget_bytes=None)`. The optional
-byte limit is keyword-only. The forward strategy sets the limits and
-traversal. The backward strategy is `ReadFirst()` or `WriteFirst()`. Both scans reuse the
-forward segmentation. The layer honors both choices without consulting the selector again.
+it returns `TrainingStrategy(forward, backward, scan, *, max_heads=None, max_tokens=None, memory_budget_bytes=None)`.
+Both traversals take the class `HeadFirst` or `TokenFirst`. The first scan is `ReadFirst` or
+`WriteFirst`. A single pair of limits fixes the writer blocks and token ranges for the whole
+training call. All three choices are binding.
 Execution and working memory estimation use the same calculation for the step count, tokens per step,
 sequences per block and heads per block. Only the measurement harness records the realized traversal.
 Planning enforces the physical step limits before the first projection, including for an explicit strategy.
@@ -67,7 +67,7 @@ choice, including any preference for timing or traversal order. The library does
 | `maximize_tokens_within_budget(memory_budget_bytes, min_tokens=1, min_heads=1, order=None)` | Longest logical token range within the budget | More writers, then head-first |
 
 Pass all bounds except the byte budget by keyword. Use `order=HeadFirst` or `order=TokenFirst` to fix the
-traversal. Minimums apply to regular steps. A short prompt or batch uses its full extent when smaller than
+forward traversal. Training optimizes the backward traversal and scan independently. Minimums apply to regular steps. A short prompt or batch uses its full extent when smaller than
 the minimum. A final remainder may be smaller. Round minimums up to a legal head block and whole windows.
 Both selectors raise `InfeasibleStrategy` when no supported configuration meets the constraints.
 
@@ -117,22 +117,38 @@ counts immutable saves across all blocks and ranges, including joint sums, resid
 gains, per-range density and shared masks.
 
 For each legal strategy price both orders of the independent scans. The first pass retains
-its FP32 destinations for the entire writer block. With U physical writer-token rows, G read
+its FP32 destinations for all active writers. With U physical writer-token rows, G read
 terms, P aligned digits summed over levels and C padded channels, ascending first retains
 4 U G P bytes. Descending first retains 4 U (P+C) bytes. The second pass frees each range
 after its complementary gradients, intra contributions and producer pullback complete.
-Only one boundary is live at a time. Count s24 replay pages during ascent and the signed
+Only one scan direction is live at a time. Count s24 replay pages during ascent and the signed
 FP32 boundary during descent. For each visit count seeds, temporary vector cotangents and
 projection scratch through their actual last consumers. Account separately for a partial
 tail, which the descending scan visits first.
 
-For example, `TrainingStrategy(TokenFirst(65536), WriteFirst())` finishes one token range
-across all blocks in forward. Backward finishes one writer block at a time, walking its
-ranges in descending order first. `working_memory_bytes` prices that exact choice.
+Head-first backward completes both scans for one writer block at a time. A requested
+hidden gradient accumulates across all blocks into one full FP32 tensor and then converts
+to BF16. With split token-first backward, the opening scan retains its partials across
+all writers. Each scan keeps one boundary per block. On the closing scan all head blocks
+contribute to one FP32 hidden-gradient range. Copy it directly into its final BF16 slice
+and release it before the next range. The BF16 result is live throughout this scan.
+All parameter gradients accumulate across the whole call in FP32. Account for the
+final parameter conversions separately. A single range needs no external scan boundary.
 
-The built-in selectors compare the maximum of forward and backward bytes for each order.
-They select the smaller peak
-with ascending first on a tie. Freeze that choice before production. Apply the ordinary
+For example, use this choice to keep forward state for one writer block and finish
+the input gradient one range at a time in descending order.
+
+```python
+strategy = fsla.TrainingStrategy(
+    forward=fsla.HeadFirst, backward=fsla.TokenFirst, scan=fsla.ReadFirst,
+    max_heads=2, max_tokens=65_536,
+)
+```
+
+For each legal geometry the selectors combine two forward costs with four backward
+costs. Compare simultaneous peaks using the larger of forward and backward. For
+equal peaks and geometry prefer head-first forward, head-first backward and then
+read-first. Freeze that choice before production. Apply the ordinary
 strategy objective to those peaks. Search legal window cuts explicitly for training since
 the location and size of the tail can change the larger overlap. Include returned gradients
 and output storage. During full output projection backward, reserve one additional result-sized
@@ -148,7 +164,7 @@ On the second visit or a single range, include the packed BF16 cotangent and one
 reciprocal per writer-token row from readout through intra. During either scan count
 the corresponding planner and numerical workspace together. Release d_num after the
 last scan on this visit. Intra retains d_den, both gradient families and its workspace. During the projection pullback charge its workspace and hidden input preparation,
-after releasing the seeds. The hidden gradient accumulates into its final FP32 storage.
+after releasing the seeds. The hidden gradient uses the FP32 destination of the chosen traversal.
 Take the largest simultaneous live set over these phases.
 
 ### Workspace allowances
@@ -165,8 +181,9 @@ carry plan, has a single legal size. The layer never hands an op a shared alloca
    bound in the training strategy. A custom strategy with no bound gets the minimum
    for its chosen geometry and order. Reject an insufficient bound before production.
 3. Freeze choices for the selected traversal. At each visit subtract the bytes of
-   all other live allocations from the budget. Repeated visits of the same shape can
-   have different allowances as pending gradients accumulate or are released. The
+   all other live allocations from the budget. Different ranges of the same length can
+   have different allowances as pending gradients accumulate or are released. For a
+   given range, repeated writer shapes use the tightest allowance across those blocks. The
    planner and numerical scan share one allowance. Reserve the scan minimum, let the
    planner choose, then offer the remainder to the scan. Disjoint phases can each
    use the full headroom available while they run.
