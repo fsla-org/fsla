@@ -51,7 +51,7 @@ def _record(buf, widths, share, terms, reverse, tokens):
     n, banks = min(f, 2 * share), 128 // share
     destinations = -(-volume // (banks * n))
     workers = 4 if destinations >= 4 else 2
-    shards = min(banks, workers)
+    shards = 2
     first = orders[1][0]
     second = orders[1][1] if d > 1 else d
     height = min(16, tiles[1][second]) if d > 1 else 1
@@ -69,26 +69,26 @@ def _record(buf, widths, share, terms, reverse, tokens):
     image = 16384
     mass = image + 65536
     routes = mass + 4 * (32768 // share)
-    controls = routes + 12 * (32768 // share)
+    controls = 108 * 1024
     scratch = controls + 4096
     arena = scratch + 4 * 1536
-    deposit = 2 * panel + pitch
-    seeds = arena + workers * (landing + (deposit if workers == 2 else 0))
-    selectors = max(arena + workers * deposit, seeds + shards * 256 * share)
-    backup = selectors + (1024 * workers if reverse else 0)
-    end = backup + (8 * volume if reverse and workers == 4 else 0)
-    assert route[-1] == end <= 224 * 1024
-    assert scan[12:24] == (image, mass, routes, controls, scratch, arena, deposit, landing,
-                           selectors, backup, seeds, 256 * share)
-    port_end = 264 + workers * 16
-    result = 264 if workers == 4 else port_end + (destinations * 8 if reverse else 0)
-    columns = (32 if result + shards * (share + 40) <= 512 else 16) if reverse else 128 // workers
+    deposit = 2 * panel
+    seeds = arena + shards * 2 * landing
+    selectors = arena + shards * deposit
+    backup = seeds + shards * 256 * share
+    result = 264
+    columns = 32 if reverse else 64
     stride = columns + (share + 8 if reverse else 0)
-    high = max(port_end + 8 * destinations, result + stride * shards) if reverse else 512
-    assert scan[6] == columns and high <= 512
-    assert reverse or result + stride * workers <= 480
-    assert scan[24:] == (264, port_end if reverse else 480, result, stride, high, end,
-                         -(-tokens // 4096), tokens)
+    high = 512
+    signed = high - (destinations * 8 if reverse else 32)
+    assert signed >= result + shards * 16
+    assert scan[6] == columns and result + stride * shards <= high
+    save = reverse and result + stride * shards > signed
+    end = max(selectors + (1024 * shards if reverse else 0), backup + (8 * volume if save else 0))
+    assert route[-1] == end <= 224 * 1024
+    assert scan[12:24] == (image, mass, routes, controls, scratch, arena, deposit, 2 * landing,
+                           selectors, backup, seeds, 256 * share)
+    assert scan[24:] == (264, signed, result, stride, high, end, -(-tokens // 4096), tokens)
     return tiles
 
 

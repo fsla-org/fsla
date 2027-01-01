@@ -19,6 +19,14 @@ struct ScanLayout {
   unsigned selectors, backup, seeds, seed_bytes;
   unsigned input, mass, result, result_stride;
   unsigned tensor_end, shared_end, window_count, logical_tokens;
+
+#if defined(__CUDACC__)
+  __host__ __device__
+#endif
+  constexpr bool
+  overlays_mass() const {
+    return result + shards * result_stride > mass;
+  }
 };
 
 struct BackwardPlan {
@@ -37,8 +45,8 @@ static_assert(sizeof(BackwardPlan) == 256 && alignof(BackwardPlan) == 128);
 #define FSLA_SCAN_FN
 #endif
 
-//: The contraction placement is fixed before it acquires any slot. Only the
-//: disjoint two-team execution needs both phases' input ports simultaneously.
+//: Contraction and deposit reuse the upper arena across a worker join.
+//: The shared image becomes raw deposit storage after the last contraction.
 template <int Share>
 FSLA_SCAN_FN constexpr ScanLayout scan_layout(CarryRoute route, unsigned logical, unsigned terms,
                                               bool reverse, unsigned primary, unsigned secondary,
@@ -49,11 +57,8 @@ FSLA_SCAN_FN constexpr ScanLayout scan_layout(CarryRoute route, unsigned logical
   constexpr unsigned kStreams = Block::kSchedulers;
   constexpr unsigned kStep = Block::kPacket;
   constexpr unsigned kOctet = CarryLayout::kDen;
-  const auto minimum = [](unsigned a, unsigned b) { return a < b ? a : b; };
   const auto maximum = [](unsigned a, unsigned b) { return a > b ? a : b; };
-  const auto w = route.workers;
-  const auto both = route.concurrent();
-  const auto shards = minimum(w, Storage::kPartialSlots);
+  constexpr unsigned shards = Block::kReadTeams;
   const auto interval = route.fragment * route.banks;
   const auto destinations = (route.volume + interval - 1) / interval;
 
@@ -75,33 +80,27 @@ FSLA_SCAN_FN constexpr ScanLayout scan_layout(CarryRoute route, unsigned logical
   out.image = Block::kPrefixBytes;
   out.image_mass = out.image + Storage::kVolume * Share * sizeof(std::uint16_t);
   out.routes = out.image_mass + Storage::kVolume * sizeof(float);
-  out.controls = out.routes + Storage::kVolume * 3 * sizeof(std::uint32_t);
-  out.scratch = out.controls + Block::kControlBytes;
-  out.operand = out.scratch + kStreams * Block::kScratchBytes;
-  out.deposit_bytes = 2 * route.panel_bytes + route.fold_pitch;
-  out.contraction_bytes = route.read_pitch;
+  out.controls = Block::kFixedBytes - Block::kControlBytes;
+  out.scratch = Block::kFixedBytes;
+  out.operand = Block::kOperandBase;
+  out.deposit_bytes = 2 * route.panel_bytes;
+  out.contraction_bytes = 2 * route.read_pitch;
   out.seed_bytes = kRows * Share * sizeof(std::uint16_t);
-  const auto deposits = w * out.deposit_bytes;
-  const auto seed_offset = (both ? deposits : 0) + w * out.contraction_bytes;
-  out.seeds = out.operand + seed_offset;
-  out.selectors = out.operand + maximum(deposits, seed_offset + shards * out.seed_bytes);
-  //: Two stages, two selector substeps, 16 rows by eight BF16 columns each.
-  constexpr unsigned kSelectorBytes = 2 * 2 * kStep * kOctet * sizeof(std::uint16_t);
-  out.backup = out.selectors + (reverse ? w * kSelectorBytes : 0);
-  out.shared_end = out.backup + (reverse && !both ? route.volume * 2 * sizeof(float) : 0);
+  out.seeds = out.operand + shards * out.contraction_bytes;
+  out.selectors = out.operand + shards * out.deposit_bytes;
+  out.backup = out.seeds + shards * out.seed_bytes;
 
-  constexpr unsigned kColumns = 512;
-  constexpr unsigned kMetadata = 8;
+  constexpr unsigned kColumns = 512, kMetadata = 8;
   out.input = CarryLayout::kStateChannels / kRows + kMetadata;
-  const auto ports_end = out.input + w * kStep;
-  out.mass = reverse ? ports_end : kColumns - kStreams * kOctet;
-  const auto deposit_end = ports_end + (reverse ? destinations * kOctet : 0);
-  out.result = both ? deposit_end : out.input;
-  const auto wide = out.result + shards * (Share + kOctet + 2 * kStep) <= kColumns;
-  out.columns = reverse ? (wide ? 2 : 1) * kStep : (both ? 4 : 2) * kStep;
+  out.mass = kColumns - (reverse ? destinations : kStreams) * kOctet;
+  out.result = out.input;
+  out.columns = reverse ? 2 * kStep : 4 * kStep;
   out.result_stride = out.columns + (reverse ? Share + kOctet : 0);
-  out.tensor_end =
-      reverse ? maximum(deposit_end, out.result + shards * out.result_stride) : kColumns;
+  out.tensor_end = kColumns;
+  constexpr unsigned kSelectorBytes = 2 * 2 * kStep * kOctet * sizeof(std::uint16_t);
+  const auto panel_end = out.selectors + (reverse ? shards * kSelectorBytes : 0);
+  const auto saved = out.overlays_mass() ? route.volume * 2 * sizeof(float) : 0;
+  out.shared_end = maximum(panel_end, unsigned(out.backup + saved));
   return out;
 }
 

@@ -4,28 +4,27 @@
 #pragma once
 
 #include "carry_backward_write/blackwell/launch.cuh"
-#include "common/carry/scan_kernel.cuh"
+#include "common/carry/kernel.cuh"
 
 namespace fsla::carry_backward_write::blackwell {
 
 template <int kCc, int Levels, int Share, int Window>
-__global__ __launch_bounds__(carry::pullback::kThreads, 1) void carry_backward_write_kernel(
+__global__ __launch_bounds__(carry::blackwell::kThreads, 1) void carry_backward_write_kernel(
     const __grid_constant__ Inputs args) {
-  carry::pullback::scan<kCc, Levels, Share, Window, true>(args, threadIdx.x, blockIdx.x,
-                                                          blockIdx.y);
+  carry::blackwell::execute<kCc, Levels, Share, Window>(args);
 }
 
 template <int Depth, int Share, int Window>
 cudaError_t capacity(unsigned boxes, unsigned slices, unsigned cluster, int* resident) {
   constexpr auto kernel = carry_backward_write_kernel<arch::kArch, Depth, Share, Window>;
-  return carry::pullback::capacity<Share>(kernel, boxes, slices, cluster, resident);
+  return carry::blackwell::cluster_capacity(kernel, boxes, slices, cluster, resident);
 }
 
 template <int Depth, int Share, int Window>
 cudaError_t launch(const Inputs& args, unsigned boxes, unsigned slices, cudaStream_t stream) {
   constexpr auto kernel = carry_backward_write_kernel<arch::kArch, Depth, Share, Window>;
-  return carry::pullback::launch<Share>(kernel, "carry_backward_write_kernel", args, boxes, slices,
-                                        stream);
+  return carry::blackwell::launch_team(kernel, "carry_backward_write_kernel", args, boxes, slices,
+                                       true, stream);
 }
 
 }  // namespace fsla::carry_backward_write::blackwell

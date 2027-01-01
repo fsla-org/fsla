@@ -3,7 +3,7 @@
 // Signed mass occupies one tensor octet per deposit destination.
 #pragma once
 
-#include "carry/blackwell/state.cuh"
+#include "common/carry/state.cuh"
 #include "common/carry/scan_inputs.cuh"
 
 namespace fsla::carry::pullback {
@@ -51,9 +51,8 @@ struct SignedSelector {
     const unsigned id = (ids >> (16 * half)) & 65535;
     const bool live =
         (rank < banks) & ((rank & 1) == parity(row)) & (2 * index + half < packet.count);
-    const auto data = ops::load_global_u32_if(
-        reinterpret_cast<const unsigned*>(dd) + start + (live ? id : 0), live, 0);
-    return data;
+    const auto* ptr = static_cast<const unsigned*>(ops::gather_wide_here(dd, start + id, 4u));
+    return ops::load_global_u32_if(ptr, live, 0);
   }
 
   __device__ static void publish(ops::SmemAddr base, unsigned rank, unsigned n, unsigned bits) {

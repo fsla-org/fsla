@@ -3,18 +3,24 @@
 // Two producer streams feed one team of matching supply and expansion ranks.
 #pragma once
 
-#include "common/carry/deposit.cuh"
+#include "common/carry/fold_issue.cuh"
+#include "common/carry/expansion.cuh"
+#include "common/carry/adjoint.cuh"
+#include "common/carry/scan_worker.cuh"
 #include "common/resource/stage.cuh"
-#include "carry/blackwell/schedule.cuh"
-#include "carry/blackwell/image.cuh"
-#include "carry/blackwell/read_worker.cuh"
+#include "common/carry/schedule.cuh"
+#include "common/carry/image.cuh"
+#include "common/carry/read_worker.cuh"
 
 namespace fsla::carry::blackwell {
 
 enum class Role { kDigits, kValues, kExpand };
 
-template <int Levels, unsigned Share>
+template <int Levels, unsigned Share, class Arguments>
 struct Worker {
+  static constexpr bool kScan = !std::is_same_v<Arguments, ScheduleInputs>;
+  static constexpr bool kReverse = std::is_same_v<Arguments, pullback::ReverseInputs>;
+  using Image = std::conditional_t<kScan, pullback::EntryImage<Share>, ReadImage<Share>>;
   using Shape = plan::CarryShapeLayout<Share>;
   using Band = ReadBand<Levels>;
   static constexpr unsigned kBanks = Shape::kBanks, kParts = Shape::kParts;
@@ -23,7 +29,7 @@ struct Worker {
   CarryPrefix& arena;
   WorkerScratch& scratch;
   unsigned team, rank, lane, slice;
-  const ScheduleInputs& args;
+  const Arguments& args;
   bool issuer;
   WorkerScratch* pages;
 
@@ -40,15 +46,6 @@ struct Worker {
   unsigned folded = 0, input_phase = 0;
   resource::Ring received{}, raw_fold{};
 
-  __device__ static unsigned stages(unsigned pitch) {
-    constexpr unsigned room = (Layout::kRequiredBytes - Layout::kOperandBase) / Layout::kReadTeams;
-    return pitch * 6 <= room   ? 6
-           : pitch * 5 <= room ? 5
-           : pitch * 4 <= room ? 4
-           : pitch * 3 <= room ? 3
-                               : 2;
-  }
-
   //: One setup lane per rank. Both tables are immutable after the entry join.
   __device__ static void prepare(CarryPrefix& arena, WorkerScratch& scratch, FoldGeometry geometry,
                                  unsigned team, unsigned rank) {
@@ -59,26 +56,37 @@ struct Worker {
                         + Layout::kCoordinates * (team * Layout::kStreamWarps + rank);
     const auto ids = FoldPackets::of(geometry, rank);
     const unsigned f = route.fold_pitch;
-    const unsigned half = Shape::kImageBytes / 2;
-    const unsigned depth = f * 6 <= half ? 6 : f * 5 <= half ? 5 : f * 4 <= half ? 4 : 3;
+    const unsigned region =
+        kScan ? Shape::kVolume * (2 * Share + sizeof(float)) : Shape::kImageBytes;
+    const unsigned depth = route.stages(f, region);
     scratch.fold[rank] = {{base + Layout::kOperandBase + 2 * team * route.panel_bytes,
-                           base + Layout::kPrefixBytes + (team * 4 + rank) * depth * (f / 4),
+                           base + Layout::kPrefixBytes + route.landing(team, rank, f, depth),
                            coords, ops::smem_addr(&service_edges(arena, team, rank))},
                           {arena.tensor + FoldTiles::input(team), ops::smem_addr(&stage.done[0]),
                            depth, ids.first | (ids.shift << 8)}};
     const auto owner = resource::shard_index(team, Layout::kReadTeams);
     auto& edges = arena.readers[owner];
-    const auto input = FoldTiles::read_input(owner);
-    const auto partial = arena.tensor + FoldTiles::partial_column(owner, Share);
-    const auto period =
-        ReadLanding::period<Levels>(arena.traversal[1], route.read, ops::last_set(route.band));
-    scratch.read[rank] = {
-        {base + Layout::kOperandBase
-             + (owner * 4 + rank) * (route.read_pitch / 4) * stages(route.read_pitch),
-         coords, ops::smem_addr(&edges.raw[rank][0]), partial},
-        {arena.tensor + input, ops::smem_addr(&edges.consumed), rank ^ (2 * owner),
-         unsigned(ops::last_set(min(route.read, Shape::kSegment))) | (stages(route.read_pitch) << 8)
-             | (period << 16)}};
+    if constexpr (kScan) {
+      const auto& scan = arena.scan;
+      const auto landing = base + scan.operand + team * scan.contraction_bytes;
+      scratch.read[rank] = {{landing + rank * (scan.contraction_bytes / Layout::kStreamWarps),
+                             coords, ops::smem_addr(&edges.raw[rank][0]),
+                             arena.tensor + scan.result + team * scan.result_stride},
+                            {base + scan.seeds + team * scan.seed_bytes,
+                             ops::smem_addr(&stage.read_done), rank ^ (2 * team), scan.columns}};
+    } else {
+      const auto input = FoldTiles::read_input(owner);
+      const auto partial = arena.tensor + FoldTiles::partial_column(owner, Share);
+      const auto period =
+          ReadLanding::period<Levels>(arena.traversal[1], route.read, ops::last_set(route.band));
+      scratch.read[rank] = {
+          {base + Layout::kOperandBase
+               + route.landing(owner, rank, route.read_pitch, route.read_stages()),
+           coords, ops::smem_addr(&edges.raw[rank][0]), partial},
+          {arena.tensor + input, ops::smem_addr(&edges.consumed), rank ^ (2 * owner),
+           unsigned(ops::last_set(min(route.read, Shape::kSegment))) | (route.read_stages() << 8)
+               | (period << 16)}};
+    }
   }
 
   __device__ bool operands_ready(bool owns_issue, unsigned id, unsigned threads) const {
@@ -231,8 +239,12 @@ struct Worker {
 
     auto mma = binding.issue;
     mma.dest += run.destination * route.fragment;
-    mma.selectors = ops::taken_here(mma.selectors + 16 * (run.destination / 4));
-    mma.mass_slot = run.destination % Layout::kSchedulers;
+    if constexpr (kReverse) {
+      mma.mass_slot = arena.scan.mass + 8 * run.destination;
+    } else {
+      mma.selectors = ops::taken_here(mma.selectors + 16 * (run.destination / 4));
+      mma.mass_slot = run.destination % Layout::kSchedulers;
+    }
 
     struct Port {
       unsigned index, done, tag, target, factor;
@@ -269,7 +281,9 @@ struct Worker {
         port.input += slot.index * 8;
         port.panel += slot.index * binding.panel_lines;
         port.second += slot.index * binding.panel_lines;
-        port.forward(run, first, binding.slice, issuer);
+        if constexpr (kReverse)
+          port.selectors += slot.index * (pullback::SignedSelector::kStage / 16);
+        port.template issue<kReverse>(run, first, binding.slice, issuer);
         ops::commit_tensor(slot.done, issuer);
       }
     };
@@ -296,7 +310,7 @@ struct Worker {
 
   __device__ ValueBinding bind_values(const PhaseRecord& phase, unsigned row) const {
     const auto rows =
-        FoldValues::Rows::bind(args.writers, lane, slice * kParts + rank / kBanks, 0, row);
+        FoldValues::Rows::bind(args.writers, lane, slice * kParts + rank / kBanks, row);
     const auto base = phase.address.w + offsetof(ServiceEdges, product);
     const unsigned even = ops::taken_here(rows.value < 16 ? rows.value : Layout::kWindow);
     const bool supplies = rows.scale < 16;
@@ -319,12 +333,12 @@ struct Worker {
 
   __device__ void fold_values(unsigned payload, const PhaseRecord& phase, const FoldRun& run,
                               FoldPackets ids, FoldPartition cut, unsigned length, unsigned writer,
-                              const ValueBinding& rows) {
+                              const ValueBinding& rows, unsigned source) {
     const auto rounds = run.rounds;
     const auto edge = phase.address.w;
     const auto scale_store = cut.paired ? rows.paired_store : rows.store;
     const auto scale = cut.paired ? rows.paired_scale : rows.scale;
-    const auto products = ops::gather_wide_here(rows.products, writer, 4u);
+    const auto products = kScan ? nullptr : ops::gather_wide_here(rows.products, writer, 4u);
     //: A rank can run out of rows before the rest of the team.
     auto left = int(length) - int(run.first * 16);
     const auto explicit_ids = ops::taken_here(unsigned(length != Layout::kWindow));
@@ -342,31 +356,85 @@ struct Worker {
     const auto second_done = ops::taken_here(phase.control.y + 8 * second_slot);
     auto parity = ops::taken_here(Ports::parity(folded));
 
+    struct Pending {
+      uint4 low, high, low_tail, high_tail;
+      unsigned factors[kScan ? Levels : 1], selector;
+    };
+
     const auto fetch = [&](unsigned word, int count) {
       //: Live IDs are below 4096. A live odd entry always has a live even neighbour.
       const unsigned doubled = word << 1;
       const unsigned even = doubled & 65535, odd = doubled >> 16;
       const auto id = (scale & 1) ? odd : even;
-      const auto* ptr = static_cast<const unsigned*>(ops::gather_wide_here(products, id, 2u));
-      const auto product = ops::load_global_u32_if(ptr, int(scale) < count, 0);
-      const auto load = [&](unsigned token, unsigned ordinal) {
-        const auto* p = ops::gather_wide_here(rows.values, token, rows.token_stride);
-        return ops::load_global_vector_if(p, int(ordinal) < count);
+      Pending pending{};
+      const auto load = [&](unsigned token, unsigned ordinal, uint4& tail) {
+        if constexpr (kReverse) {
+          const auto channels = args.writers.channels;
+          const auto part = slice * kParts + rank / kBanks;
+          const auto column = FoldLane::at(lane, part, channels).column;
+          const bool live = int(ordinal) < count;
+          const auto* ptr = static_cast<const float*>(
+              ops::gather_wide_here(args.dn + column, writer + (token >> 1), 4 * channels));
+          const auto front = ops::load_global_vector_if(ptr, live);
+          tail = ops::load_global_vector_if(ptr + 4, live);
+          return front;
+        } else {
+          const auto* p = ops::gather_wide_here(rows.values, token, rows.token_stride);
+          return ops::load_global_vector_if(p, int(ordinal) < count);
+        }
       };
-      const auto lo = load(even, rows.value), hi = load(odd, rows.odd_value);
-      return FoldValues{lo, hi, __uint_as_float(product), 0};
+      pending.low = load(even, rows.value, pending.low_tail);
+      pending.high = load(odd, rows.odd_value, pending.high_tail);
+      unsigned selector = 0;
+      if constexpr (kReverse) {
+        selector = pullback::SignedSelector::capture(
+            args.dd, writer, rank, kBanks, {word, 0, slice ? 0u : unsigned(max(0, count))});
+      }
+      pending.selector = selector;
+      if constexpr (kScan) {
+        static_for<Levels>([&](auto i) {
+          const auto* src = kReverse ? args.read_scale[i] : args.write_scale[i];
+          const auto* ptr =
+              static_cast<const unsigned*>(ops::gather_wide_here(src, source + (id >> 1), 4u));
+          pending.factors[i] = ops::load_global_u32_if(ptr, int(scale) < count, 0);
+        });
+      } else {
+        const auto* ptr = static_cast<const unsigned*>(ops::gather_wide_here(products, id, 2u));
+        pending.factors[0] = ops::load_global_u32_if(ptr, int(scale) < count, 0);
+      }
+      return pending;
     };
 
-    const auto publish = [&](FoldValues v, unsigned slot, unsigned parity, unsigned credit,
+    const auto publish = [&](Pending pending, unsigned slot, unsigned parity, unsigned credit,
                              unsigned done) {
-      ops::store_shared_u32_if(scale_store + 64 * slot, __float_as_uint(v.product), scale < 16);
+      float product = __uint_as_float(pending.factors[0]);
+      if constexpr (kScan) {
+        product = __fmul_rn(args.unit, product);
+        static_for<Levels - 1>(
+            [&](auto i) { product = __fmul_rn(product, __uint_as_float(pending.factors[i + 1])); });
+      }
+      ops::store_shared_u32_if(scale_store + 64 * slot, __float_as_uint(product), scale < 16);
       //: Credit::publish selects zero. Only the elected issuer gets that rank.
       resource::Credit::publish(credit + offsetof(resource::Credit, ready), unsigned(!issuer));
       //: This slot cannot complete again before our operand arrival.
       const auto passed = ops::mbar_test(done, parity ^ 1);
+      FoldValues v{pending.low, pending.high};
+      if constexpr (kReverse) {
+        v.low = FoldValues::seed(pending.low, pending.low_tail);
+        v.high = FoldValues::seed(pending.high, pending.high_tail);
+      }
       v.transpose();
       ops::mbar_wait_asked(passed, done, parity ^ 1);
       ops::after_tensor_handoff();
+      if constexpr (kReverse) {
+        if (!slice) {
+          using Selector = pullback::SignedSelector;
+          const auto base = ops::smem_addr(&arena) + arena.scan.selectors;
+          Selector::publish(base + team * Selector::kTeam + slot * Selector::kStage, rank,
+                            arena.route.fragment, pending.selector);
+          ops::async_fence();
+        }
+      }
       v.publish({rows.input + 8 * slot});
       ops::tensor_writes_done();
       operands_ready(false, rows.ready + slot, 256);
@@ -423,6 +491,9 @@ struct Worker {
     const auto work = ops::load_shared_v4(addr + offsetof(InstructionBatch, work));
     const auto writer = work.x;
     const auto run = FoldRun::decode(work);
+    unsigned source = writer;
+    if constexpr (kReverse && R != Role::kExpand)
+      source += (arena.traversal[0].writer * (args.terms - 1) + run.term) * args.tokens;
     const auto bank = rank % kBanks;
     const auto part = rank / kBanks;
     const auto length = run.length(bank);
@@ -440,12 +511,12 @@ struct Worker {
 
     const auto ids = FoldPackets{phase.control.w & 255, phase.control.w >> 8};
     if constexpr (R == Role::kDigits) {
-      fold_digits(payload, phase, binding, ids, writer, digits, run, length, identity,
+      fold_digits(payload, phase, binding, ids, source, digits, run, length, identity,
                   route.fold_pitch / Layout::kStreamWarps);
     } else if constexpr (R == Role::kExpand) {
       fold_panel(phase, route, binding, run, length, identity, cut, digits);
     } else {
-      fold_values(payload, phase, run, ids, cut, length, writer, value);
+      fold_values(payload, phase, run, ids, cut, length, writer, value, source);
     }
   }
 
@@ -470,7 +541,7 @@ struct Worker {
                      pitch * slot);
     }
     ops::warp_sync();
-    received.advance((phase.control.w >> 8) & 255);
+    received.advance(kScan ? 2u : (phase.control.w >> 8) & 255u);
   }
 
   __device__ static ReadRun command(const Snapshot& item, unsigned i, unsigned quarter) {
@@ -647,7 +718,7 @@ struct Worker {
             //: No further access to this landing is needed.
             data.capture_outside();
             resource::Credit::release(edge + offsetof(resource::Credit, free), issuer);
-            received.advance((phase.control.w >> 8) & 255);
+            received.advance(kScan ? 2u : (phase.control.w >> 8) & 255u);
             first = Band::LeadingVector::of(data.vectors[0]);
             second = width < 32 ? first : Band::LeadingVector::of(data.vectors[1]);
           }
@@ -747,7 +818,8 @@ struct Worker {
     const PhaseRecord phase{ops::load_shared_v4(ops::smem_addr(&record.address)),
                             ops::load_shared_v4(ops::smem_addr(&record.control))};
     DigitProjection<Levels, kRows> projection{};
-    if constexpr (Read) projection.use(arena.layouts[1], ops::taken_here(phase.address.x), 0);
+    if constexpr (Read && !kScan)
+      projection.use(arena.layouts[1], ops::taken_here(phase.address.x), 0);
 
     // Carry the phase snapshot across all pages, including credit waits.
     const auto route = arena.route;
@@ -758,8 +830,11 @@ struct Worker {
       binding.rectangle.use(arena.layouts[0], phase.address.y, 0);
     }
     if constexpr (!Read && R == Role::kExpand) {
+      const unsigned selectors = kReverse
+                                     ? arena.scan.selectors + team * pullback::SignedSelector::kTeam
+                                     : FoldTiles::kSelectors;
       binding.issue = FoldIssue<kBanks>::bind(route, 0, tensor, phase.control.x, phase.address.x,
-                                              ops::smem_addr(&arena) + FoldTiles::kSelectors);
+                                              ops::smem_addr(&arena) + selectors);
       auto& mma = binding.issue;
       mma.value = ops::taken_here(mma.value);
       mma.mass = ops::taken_here(mma.mass);
@@ -778,12 +853,12 @@ struct Worker {
     ValueBinding values{};
     if constexpr (!Read && R == Role::kValues) values = bind_values(phase, row);
     ReadDrain::Binding drain{};
-    if constexpr (Read && R == Role::kValues) {
+    if constexpr (Read && !kScan && R == Role::kValues) {
       const auto result = ops::smem_addr(&arena.readers[owner()].result.free);
       drain = ReadDrain::bind<Share>(args, phase.address.w + (rank << 21), slice, lane, result);
     }
     ReadBinding shape{};
-    if constexpr (Read && R == Role::kExpand) shape = bind_read(phase, projection, route);
+    if constexpr (Read && !kScan && R == Role::kExpand) shape = bind_read(phase, projection, route);
     bool wait_image = Read;
     const unsigned index = Read ? ops::taken_here(4 * lane) : 0u;
     const unsigned limit =
@@ -804,16 +879,22 @@ struct Worker {
           const Snapshot item{ops::load_shared_u32_if(
                                   addr + offsetof(InstructionBatch, work) + index, limit < count),
                               payload};
-          if constexpr (R == Role::kExpand) Page::release(addr, issuer);
-          if constexpr (R != Role::kExpand)
-            supply<R == Role::kDigits>(item, count, phase, projection, route, drain);
-          else
-            expand(item, count, phase, projection, version, wait_image, route, shape);
-          wait_image = false;
+          if constexpr (kScan) {
+            pullback::Contraction<Levels, Share, kReverse, Worker> service{*this};
+            service.template run<R == Role::kDigits, R == Role::kValues>(item, count, phase,
+                                                                         version, wait_image);
+          } else {
+            if constexpr (R == Role::kExpand) Page::release(addr, issuer);
+            if constexpr (R != Role::kExpand)
+              supply<R == Role::kDigits>(item, count, phase, projection, route, drain);
+            else
+              expand(item, count, phase, projection, version, wait_image, route, shape);
+            wait_image = false;
+          }
         } else
           fold<R>(payload, phase, route, values, binding);
       }
-      if constexpr (R != Role::kExpand)
+      if constexpr (R != Role::kExpand || (Read && kScan))
         Page::release(addr, issuer);
       else if (!count)
         Page::release(addr, issuer);
@@ -842,7 +923,7 @@ struct Worker {
   __device__ static void join_workers() {
     ops::async_fence();
     ops::before_tensor_handoff();
-    ops::rendezvous_group(15, Layout::Forward::kParticipants * ops::kBallotLanes);
+    ops::rendezvous_group(15, Layout::Teams::kParticipants * ops::kBallotLanes);
     ops::after_tensor_handoff();
   }
 
@@ -854,19 +935,41 @@ struct Worker {
     streams[1] = page_pair(1);
     const WindowPhases phases{team, unsigned(ops::warp_uniform(route.workers)), fresh};
 
-    const StateOwner<Share> owner{physical, rank, lane, slice};
+    const StateOwner<Share, Image> owner{physical, rank, lane, slice};
+    const ScanClock clock{windows, !fresh};
 #pragma unroll 1
     for (unsigned w = 0; w < windows; ++w) {
       if (phases.reads(w)) {
         const auto visit = w - fresh;
+        const bool save = kReverse && arena.scan.overlays_mass() && clock.deposit(w);
         if constexpr (R != Role::kDigits) {
-          arena.publication.admit(visit, !physical && !rank, lane, Shape::kImageBytes);
-          owner.publish(arena, route);
+          const unsigned bytes =
+              kScan ? Shape::kVolume * (2 * Share + sizeof(float)) : Shape::kImageBytes;
+          arena.publication.admit(visit, !physical && !rank, lane, bytes);
+          if constexpr (kReverse) {
+            owner.publish_values(arena, route);
+            pullback::Adjoint<Levels, Share, Image> state{args, owner, arena};
+            state.template mass<pullback::Action::kPublish>();
+            if (save) state.template mass<pullback::Action::kSave>();
+          } else
+            owner.publish(arena, route);
           arena.publication.image.publish(lane);
         }
         join_workers();
         consume<true, R>(visit & 1);
         join_workers();
+        if constexpr (kReverse) {
+          if (save) {
+            if constexpr (R != Role::kDigits) {
+              pullback::Adjoint<Levels, Share, Image> state{args, owner, arena};
+              state.template mass<pullback::Action::kRestore>();
+            }
+            join_workers();
+          }
+        }
+      }
+      if constexpr (kScan) {
+        if (!clock.deposit(w)) continue;
       }
       if constexpr (R == Role::kExpand) {
         if (!slice) {

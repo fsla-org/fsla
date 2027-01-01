@@ -3,7 +3,7 @@
 // Both operands of the channel contraction have one swizzled channel row per token or leaf.
 #pragma once
 
-#include "carry/blackwell/image.cuh"
+#include "common/carry/image.cuh"
 #include "common/carry/scan.cuh"
 
 namespace fsla::carry::pullback {
@@ -16,8 +16,7 @@ struct EntryImage {
   static constexpr unsigned kMass = kImage + Shape::kVolume * Share * sizeof(std::uint16_t);
   static constexpr unsigned kBytes = Shape::kVolume * (2 * Share + sizeof(float));
   static constexpr unsigned kTable = kImage + kBytes;
-  static constexpr unsigned kControl = kTable + Shape::kVolume * (sizeof(uint2) + sizeof(unsigned));
-  static constexpr unsigned kFixed = kControl + plan::CarryBlock::kControlBytes;
+  static_assert(kTable + 12 * Shape::kVolume <= FoldTiles::kSelectors);
 
   template <int Levels>
   __device__ static void bind(carry::blackwell::CarryPrefix& arena, unsigned rank, unsigned x) {

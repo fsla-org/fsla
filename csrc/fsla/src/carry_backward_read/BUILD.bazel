@@ -55,11 +55,11 @@ kernel_checks(
         allow(
             "loop_convergence",
             count + extra,
-            "Four active-nibble dispatches, primary and outside support, elected digit transfers, mass publication, and the scalar target guards each rejoin their issuing warp.",
+            "Digit and value roles rejoin separately after transfer and publication. Arithmetic ranks rejoin after scalar and vector support guards.",
             where = {"levels": [levels], "share": [share]},
         )
-        for levels, count in [(1, 18), (2, 26), (3, 30), (4, 34)]
-        for share, extra in [(32, 0), (64, 2)]
+        for levels, count in [(1, 20), (2, 26), (3, 30), (4, 34)]
+        for share, extra in [(32, 0), (64, 4)]
     ] + [
         allow(
             "branch_around_access",

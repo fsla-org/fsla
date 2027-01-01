@@ -31,33 +31,30 @@ struct CarryRoute {
     return width < 8 ? 8 : width;
   }
 
-  FSLA_ROUTE_FN constexpr bool concurrent() const { return workers < CarryBlock::kSchedulers; }
-
-  //: Two disjoint batches share the remaining tensor columns. The only
-  //: possible panel limit below that bound halves the packet capacity.
-  FSLA_ROUTE_FN constexpr unsigned batch() const {
-    constexpr auto slots = CarryBlock::kOperandColumns / (2 * 8);
-    const unsigned limit = workers == CarryBlock::kSchedulers ? slots / 4 : slots / 2;
-    const unsigned room = CarryBlock::kRequiredBytes - CarryBlock::kOperandBase;
-    return 2 * limit * workers * panel_bytes <= room ? limit : limit / 2;
+  //: The two physical teams own the ports, independent of the number of
+  //: streams. Fill as many complete raw generations as the region holds.
+  FSLA_ROUTE_FN static constexpr unsigned stages(unsigned pitch, unsigned region) {
+    const auto room = region / CarryBlock::kReadTeams;
+    return pitch * 6 <= room   ? 6
+           : pitch * 5 <= room ? 5
+           : pitch * 4 <= room ? 4
+           : pitch * 3 <= room ? 3
+                               : 2;
   }
 
-  FSLA_ROUTE_FN constexpr unsigned base(unsigned team) const {
-    return CarryBlock::kOperandBase + team * 2 * batch() * panel_bytes;
+  FSLA_ROUTE_FN constexpr unsigned read_stages() const {
+    return stages(read_pitch, CarryBlock::kRequiredBytes - CarryBlock::kOperandBase);
   }
 
   FSLA_ROUTE_FN constexpr unsigned bytes() const {
-    const unsigned read = CarryBlock::kOperandBase + 2 * CarryBlock::kReadTeams * read_pitch;
-    const unsigned fold = base(workers);
-    return fold > read ? fold : read;
+    const unsigned read = read_stages() * read_pitch;
+    const unsigned fold = 2 * panel_bytes;
+    return CarryBlock::kOperandBase + CarryBlock::kReadTeams * (fold > read ? fold : read);
   }
 
-  //: Two rank-private landings per team. Read and fold reuse the same allocation
-  //: after the worker phase join. The read image occupies the fold landing region.
-  FSLA_ROUTE_FN constexpr unsigned landing(unsigned team, unsigned rank, bool reading) const {
-    const auto index = team * CarryBlock::kStreamWarps + rank;
-    const unsigned start = reading ? CarryBlock::kOperandBase : CarryBlock::kPrefixBytes;
-    return start + index * (2 * (reading ? read_pitch : fold_pitch) / CarryBlock::kStreamWarps);
+  FSLA_ROUTE_FN static constexpr unsigned landing(unsigned team, unsigned rank, unsigned pitch,
+                                                  unsigned depth) {
+    return (team * CarryBlock::kStreamWarps + rank) * depth * (pitch / CarryBlock::kStreamWarps);
   }
 };
 

@@ -17,11 +17,12 @@ when the original solve was shared. Preserve existing destination values. Never 
 update to an inactive or padded digit or token.
 
 Use the same depth, channel share, window and physical writer decomposition as forward.
-Reserve 512 tensor columns. Four independent scheduling warps feed four groups of four
-warps. The plan assigns each persistent destination to one deposit group. Four sequential
-groups reuse their storage between phases. With two deposit groups the other two contract
-concurrently. A group always keeps a stripe through the final channel and digit reductions.
-Every group publishes its share even when its instruction stream is empty.
+Reserve 512 tensor columns. Four scheduling warps feed two twelve-warp teams, as in
+[forward carry](../carry/blackwell.md). Each team has four warps for digit transfer,
+four for value or seed supply and four for arithmetic. A deposit destination has one
+issuer throughout the scan. A contraction stripe stays with its team through the last
+digit reduction. For each window, publish the entry image, contract it and then
+deposit. All state owners publish even if their streams have no work.
 
 ### State and ownership
 

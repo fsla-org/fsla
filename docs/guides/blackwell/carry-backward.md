@@ -36,9 +36,11 @@ Only a completely captured operand can return its credit.
 Two deposit stages each retain their value, coefficient and selector operands through
 the same tensor commit. For narrow panels the two halves occupy distinct rows. For wide
 panels they occupy distinct substeps. Select the mass result at column twice the bank
-plus the half. Save live signed partials before a sequential phase overlays their columns.
-Join the releasing ranks before a new paired turn can reuse their prior barrier parity.
-A group with no work closes its stream and its outstanding turns.
+plus the half. Both scans use the [forward team layout](carry.md#storage-and-register-grants).
+Each page has twelve readers. Alternate the two producer streams until one closes.
+Drain the other and retain their independent page parities across phase boundaries.
+Use the same raw, scale and tensor credits for each direction. Deposit ownership
+depends on destination, so every term updates its interval through the same thread.
 
 ## Reverse prefix comparison
 
@@ -83,15 +85,20 @@ mass as the rounded BF16 value widened into an FP32 word. Put the high bits of t
 leading digit above the low bits of the secondary digit in the receiving leaf ordinal.
 This exchanges two bit fields inside a tile. It leaves the peer CTA and tile index
 unchanged. The contraction walks the inverse permutation to derive digit coordinates.
-Only the receiver's final readers return the source credit.
+The sixteen state owners publish. The twenty-four workers join before contraction,
+before deposit and after deposit. Producers continue independently. Before a remote
+sender can overwrite a landing, the destination must retire the prior use of that
+storage and arm the incoming transaction. Only the first dependent tensor operation
+or an empty close needs to wait for all incoming bytes.
 
-All sixteen worker warps finish reading the old tensor state before a deposit overwrites it.
-Keep independent producers outside that rendezvous. In sequential mode also join after
-the last deposit commit and after the final contraction captures before reusing the arena.
-A rank may start loading digits before the image arrives. Defer the image wait to the first
-dependent MMA or the empty close. Reuse the same swizzled seed slab over the stripe.
-Use the shared turn before storing to a slab with two claimants. An empty partner supplies
-its remaining turns at close. Preserve the slab through the last MMA reading it.
+Per team, the digit ranks fill two raw stages. Advance for each live rectangle that
+requires digits. Keep the stage through the secondary digit reads. Each value rank
+fills one quarter of the seed slab and arrives at the first operand rendezvous.
+The issuing arithmetic warp joins the four value and four arithmetic ranks for
+the first dot, then just the four arithmetic ranks for the remaining steps.
+The final tensor commit returns the seed slab and publishes the value gradient
+when descending. A value rank captures its last vector before releasing the
+result. Every rank releases even if it owns no tokens.
 
 For a rectangle, hold 16 FP32 leading accumulators. Each channel contraction returns a
 line of 16 FP32 values. Add the scalar mass term before either derivative. Hold four
@@ -103,31 +110,17 @@ including a live digit that rounded to zero in both stored planes.
 
 ### Register lifetimes
 
-Each deposit rank binds the tensor maps, aligned digit origins, landing addresses
-and transfer sizes once per instruction. Keep those values in registers across
-packet repeats. Consecutive packets advance the token origin. Explicit packets
-supply new token IDs using a packed list origin and stride held across repeats.
-Rebind for the next instruction, which can use a different bank, term or token
-representation.
-
-Each rank owns a 32-byte checkpoint within the existing control region. One vector
-saves the window and team. The remaining words hold contraction parity and the page
-cursor over a deposit. Synchronize the warp after the elected store and before
-reusing the window. The deposit issuer saves three vectors and one word in the
-team's scratch after the second page. The same issuer consumes that record before
-replacing it. No new storage is live between phases.
-
-An outside factor needs no more than two byte selectors. Keep the selector pairs
-together with one octet bit per level and the shared pitch bit. Derive each outside
-landing address from the first aligned line. Compact the selected bytes before
-refilling. This does not change which FP32 products round to BF16.
+The transfer group binds its tensor maps per deposit instruction. Value lanes
+load per-level scales in declaration order and publish the FP32 product once
+per assigned token. Arithmetic lanes retain their mapping for the phase.
+A signed selector is part of the same port as its value and coefficient operands.
+Its writer waits for the previous port completion before replacing it.
 
 A rank reloads the read scales once per stripe. Bring in the entire 16-column result
 with one tensor load. Dequantize a leading byte before multiplying it by the signed
 channel dot. Hold all sixteen sums in registers. For a partially active vector use
 its four-bit mask to address the reduction dispatch. The empty case issues no add
-and the full case issues one vector add. A group sharing a seed slab joins its four
-ranks after release, before anyone can reclaim the same parity.
+and the full case issues one vector add.
 
 ## Descending execution
 
@@ -144,12 +137,14 @@ entries and unused columns. Issue the selector and sparse update under one commi
 For a 16-leaf fragment the 64 logical mass rows occupy the lower sixteen lanes of
 each rank. Keep the corresponding two mass partials in separate rows for widths
 through 32 and separate columns for wider fragments. Save just the two live words
-per leaf before a sequential contraction overlays the tensor interval. Restore after
-all ranks retire the last load, before the next publication or final export.
+per leaf if the contraction result interval overlaps signed mass in TMEM. Restore
+after all ranks retire the last load, before the next deposit or boundary export.
+When the last stateless visit has no deposit, the old adjoint is already dead.
 
 Use one lease per stripe for the value slab, writer input, channel dot and value result.
 Use the published channel rows as a K-major matrix for the dot and an MN-major matrix
 for the value gradient. Each rank supplies its own 32 token rows, including zeros for
-missing tokens. Commit before reusing the writer input. Drain the FP32 value channels
-through retired digit landing storage, transposing contiguous channel vectors to the
-token-major output. The last consuming rank returns the turn.
+missing tokens. Commit before reusing the writer input. Drain FP32 values directly
+from TMEM in 16-row blocks, with the half warps addressing adjacent four-channel
+vectors. The token address uses the full interleaved head stride. Predicates
+exclude channel and token padding.

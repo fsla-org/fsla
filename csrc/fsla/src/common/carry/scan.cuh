@@ -9,26 +9,6 @@
 
 namespace fsla::carry {
 
-//: The warp-uniform checkpoint survives phase changes. Transfer bindings
-//: end with their instruction and need no shared storage.
-struct RankRecord {
-  uint4 window;
-  unsigned completed, position, flip, reserved;
-};
-
-struct ScanControl {
-  using Layout = plan::CarryBlock;
-  uint4 selectors[Layout::kSchedulers * Layout::kPacket];
-  unsigned coordinates[Layout::kWorkers][Layout::kQuarter];
-  RankRecord ranks[Layout::kWorkers];
-
-  __host__ __device__ static constexpr unsigned rank(unsigned team, unsigned part) {
-    return offsetof(ScanControl, ranks) + sizeof(RankRecord) * (team * Layout::kStreamWarps + part);
-  }
-};
-
-static_assert(sizeof(ScanControl) <= plan::CarryBlock::kControlBytes);
-
 struct ScanClock {
   unsigned windows;
   bool boundary;
@@ -45,8 +25,9 @@ struct ScanClock {
     return phase & 1 ? contract(phase >> 1) : deposit(phase >> 1);
   }
 
-  __host__ __device__ constexpr unsigned generation(unsigned visit) const {
-    return (visit - !boundary) & 1;
+  __host__ __device__ constexpr unsigned position(unsigned visit, bool reverse) const {
+    const unsigned w = visit / 2;
+    return 2 * (reverse ? windows - 1 - w : w) + ((visit ^ 1) & 1);
   }
 };
 

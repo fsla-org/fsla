@@ -15,7 +15,7 @@ using BackwardCarryReach = Reach<BackwardCarryArm, CarryLayout::kMaxLevels * 2>;
 constexpr BackwardCarryReach backward_carry_reach(const prefill_backward::Facts& facts) {
   using R = prefill_backward::Reader;
   BackwardCarryReach out;
-  const auto window = carry_window<R, CarryBlock::Scan>(facts);
+  const auto window = carry_window<R, CarryBlock::Teams>(facts);
   if (!window || in(R::levels(facts), 1, kCarryMaxLevels) != Truth::kYes
       || in(R::d_v(facts), 1, 2 * CarryLayout::kWide) != Truth::kYes)
     out.hole();

@@ -18,23 +18,6 @@ struct Instruction {
   uint4 work, operands;
 };
 
-//: Phase positions are fold 2w and read 2w+1. A dedicated producer
-//: visits only the positions assigned to its physical worker.
-struct PhaseStream {
-  unsigned first, step, local;
-
-  __host__ __device__ static constexpr PhaseStream of(unsigned team, unsigned workers,
-                                                      unsigned fresh) {
-    const bool shared = workers == plan::CarryBlock::kSchedulers;
-    const bool reader = team >= workers;
-    return {reader ? 2 * fresh + 1 : 0, shared ? 1u : 2u, reader ? team - workers : team};
-  }
-
-  __host__ __device__ constexpr unsigned next(unsigned position, unsigned fresh) const {
-    return position + step + unsigned(step == 1 && position == 0 && fresh);
-  }
-};
-
 //: Read the entry image before reusing its bytes in the same window.
 struct WindowPhases {
   unsigned team, folders, fresh;

@@ -114,10 +114,10 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
    streams. Two teams each consume two streams and keep a private accumulator.
    Project max(8,Nf × B/4) fold digits for 16 rows per rank. An explicit two-rank
    bank projects twice that span for eight rows. Split at max(8, span/2).
-   Fold uses the retired image for its two digit landings per rank. Size two
-   equal operand batches against the remaining shared and tensor capacities.
-   Independently fit the widest legal read band with two digit landings
-   per team. The direct drain needs no transpose storage. The two phases share the same allocation. See the
+   Fold uses the retired image for raw digits. Both physical teams have two
+   operand ports regardless of stream count. Independently fit the widest legal
+   read band with at least two digit landings per team. The two phases overlay
+   their temporary storage. See the
    [implementation guide](../../../guides/blackwell/carry.md).
 
 The records start at the workspace base in writer order. Each contains four 16-bit fold extents at

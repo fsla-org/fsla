@@ -29,23 +29,19 @@ def test_plan_record_round_trip():
         n, banks = min(f, 2 * s), 128 // s
         assert destinations == -(-v // (n * banks))
         assert w == (4 if destinations >= 4 else 2)
-        assert shards == min(w, banks)
-        assert arena == (106 if s == 32 else 98) * 1024
+        assert shards == 2
+        assert arena == 118 * 1024
         panel = 32 * n * banks if n == 128 else 128 * n
-        assert deposit == 2 * panel + 64 * (32 * (d - 1) + max(32, min(a, n * banks // 4)))
-        assert seeds == arena + w * (4096 * d + (deposit if w == 2 else 0))
-        assert selectors == max(arena + w * deposit, seeds + shards * 256 * s)
-        assert backup == selectors + reverse * w * 1024
-        assert end == backup + (8 * v if reverse and w == 4 else 0) <= 224 * 1024
-        assert port == 264
-        assert mass == (port + 16 * w if reverse else 480)
-        assert result == (port if w == 4 else port + 16 * w + reverse * 8 * destinations)
-        if reverse:
-            assert stride == s + 8 + (32 if result + shards * (s + 40) <= 512 else 16)
-            assert tensor_end == max(result + shards * stride, mass + destinations * 8) <= 512
-        else:
-            assert stride * w == 128 and result + stride * w <= mass
-            assert tensor_end == mass + 32 == 512
+        assert deposit == 2 * panel
+        assert seeds == arena + 2 * 2 * 4096 * d
+        assert selectors == arena + 2 * deposit
+        assert backup == seeds + 2 * 256 * s
+        assert port == result == 264
+        assert mass == 512 - (8 * destinations if reverse else 32)
+        assert stride == (s + 40 if reverse else 64)
+        assert tensor_end == 512 and mass >= port + 32 and result + 2 * stride <= tensor_end
+        save = reverse and result + 2 * stride > mass
+        assert end == max(backup + (8 * v if save else 0), selectors + reverse * 2048) <= 224 * 1024
     assert len(seen) == 430
 
 

@@ -46,7 +46,7 @@ constexpr int carry_window(const Facts& d) {
 }
 
 constexpr int prefill_window(const prefill::Facts& d) {
-  return carry_window<prefill::Reader, CarryBlock::Forward>(d);
+  return carry_window<prefill::Reader, CarryBlock::Teams>(d);
 }
 
 template <bool Planner>

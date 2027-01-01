@@ -32,15 +32,8 @@ struct WorkerScratch {
   PhaseRecord read[plan::CarryBlock::kStreamWarps];
   Page next;
 
-  //: Forward tracks two pending transfers per rank. The scans use
-  //: these same bytes for a persistent issue record.
-  union {
-    uint4 issue[4];
-    std::uint64_t landing[plan::CarryBlock::kStreamWarps][2];
-  };
-
-  std::uint8_t padding[plan::CarryBlock::kScratchBytes - plan::CarryBlock::kPhaseBytes
-                       - sizeof(Page) - sizeof(issue)];
+  std::uint8_t
+      padding[plan::CarryBlock::kScratchBytes - plan::CarryBlock::kPhaseBytes - sizeof(Page)];
 };
 
 static_assert(offsetof(WorkerScratch, next) == plan::CarryBlock::kPhaseBytes);
@@ -49,8 +42,7 @@ static_assert(sizeof(WorkerScratch) == plan::CarryBlock::kScratchBytes);
 struct PageRing {
   Page first[plan::CarryBlock::kSchedulers];
 
-  __device__ void initialize(WorkerScratch* scratch, unsigned thread,
-                             unsigned readers = plan::CarryBlock::kStreamWarps) {
+  __device__ void initialize(WorkerScratch* scratch, unsigned thread, unsigned readers) {
     if (thread < plan::CarryBlock::kSchedulers) {
       first[thread].credit.initialize(1, readers);
       scratch[thread].next.credit.initialize(1, readers);

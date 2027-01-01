@@ -55,16 +55,17 @@ kernel_checks(
         allow(
             "loop_convergence",
             count + 4 * (levels - 1),
-            "Signed mass entry and publication, selector capture, digit loads, support, scalar and nibble target dispatch and value drain each join their issuing warp.",
+            "Both state groups join after mass transfer. Digit, value and arithmetic ranks join separately after TMA, selector and support guards.",
             where = {"levels": [levels], "share": [share]},
         )
         for levels in [1, 2, 3, 4]
-        for share, count in [(32, 40), (64, 34)]
+        for share, count in [(32, 50), (64, 34)]
     ] + [
         allow("branch_around_access", 1, "The assembler guards the sole outside scalar add to preserve structural support.", where = {"levels": [3]}),
         allow("expansion_slow_call", 2, "The two outlined error paths trap on invalid tensor deallocation."),
-        allow("load_in_trip", 2, "The initial signed mass fills one octet per destination. The value refill's first use is the register move at the backedge."),
-        allow("tensor_load_in_trip", 3, "One complete mass octet is captured per destination for publication, backup and exit.", where = {"share": [32]}),
+        allow("load_in_trip", 3, "Both state groups import signed mass once per destination. The value refill moves to its next register at the backedge."),
+        allow("tensor_load_in_trip", 10, "The two state groups each capture whole mass octets for publication, backup and exit. The direct drain captures four channel groups before reduction.", where = {"share": [32]}),
+        allow("tensor_load_in_trip", 8, "The direct value drain captures eight channel groups for a sixteen-row block before the first reduction.", where = {"share": [64]}),
     ],
     sources = [":sources", "//csrc/fsla/src/carry_backward_write/blackwell:sources"],
     units = [":units"],

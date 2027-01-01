@@ -11,8 +11,8 @@ guide: docs/guides/blackwell/carry-backward.md
 
 Use the write consumer of the [backward plan](../carry_backward_plan/blackwell.md).
 Each CTA owns one writer, a persistent leaf box and a channel slice. The true width picks
-32 channels below 64 and 64 otherwise. The four schedule warps and sixteen worker warps
-have the same [ownership modes](../carry_backward_read/blackwell.md) as ascent.
+32 channels below 64 and 64 otherwise. Four scheduling warps and two twelve-warp teams
+have the same [ownership](../carry_backward_read/blackwell.md) as ascent.
 Each deposit destination has one issuer for all terms. Each contraction stripe has
 one writer list. Its values and digit gradients are additive FP32 destinations.
 

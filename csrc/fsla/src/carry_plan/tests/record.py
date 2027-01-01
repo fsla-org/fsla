@@ -95,9 +95,9 @@ def _check_geometry(record, widths, dv):
     assert rp == max(4096, 128 * row_bytes(read, r_order, band))
     assert fp == 64 * row_bytes(fold, f_order, span)
 
-    batch = min(216 // (16 * workers), (106 * 1024) // (2 * workers * panel))
-    assert batch > 0 and 2 * fp * workers <= (32768 // (32 * parts)) * (32 * parts + 8) * 2
-    fold_bytes = 2 * batch * workers * panel
-    read_bytes = 2 * 2 * rp
-    assert end == 118 * 1024 + max(fold_bytes, read_bytes)
+    image = (32768 // (32 * parts)) * (32 * parts + 8) * 2
+    assert min(6, image // (2 * fp)) >= 3
+    stages = min(6, (106 * 1024) // (2 * rp))
+    assert stages >= 2
+    assert end == 118 * 1024 + max(4 * panel, 2 * stages * rp)
     return box, fold, read, f_order, r_order

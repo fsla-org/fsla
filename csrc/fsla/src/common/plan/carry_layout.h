@@ -43,16 +43,9 @@ struct CarryBlock {
   static constexpr unsigned kReadTeams = kSchedulers / 2;
   static constexpr unsigned kWorkers = kSchedulers * kStreamWarps;
 
-  //: The scans keep the four state-owning groups. Forward adds a
-  //: digit-transfer group to each team. Admission uses the CTA entry
-  //: allocation, before the groups redistribute registers.
-  struct Scan {
-    static constexpr unsigned kWarps = kSchedulers + kWorkers;
-    //: FIXED entry grant for the twenty-warp scan.
-    static constexpr int kRegisters = 96;
-  };
-
-  struct Forward {
+  //: All three numerical launches admit the same entry allocation. Only
+  //: the arithmetic groups and producers increase their register grants.
+  struct Teams {
     static constexpr unsigned kRoleWarps = kReadTeams * kStreamWarps;
     static constexpr unsigned kValues = kSchedulers;
     static constexpr unsigned kExpand = kValues + kRoleWarps;
@@ -91,8 +84,6 @@ struct CarryBlock {
   static constexpr unsigned kPhaseBytes = 2 * kStreamWarps * 2 * CarryLayout::kUnit;
   static constexpr unsigned kScratchBytes = (kPhaseBytes + kDeliveryBytes + 127) & ~127u;
   //: State, sparse metadata and the four persistent mass octets stay live.
-  static constexpr unsigned kOperandColumns =
-      512 - CarryLayout::kStateChannels / kReadRows - (1 + kSchedulers) * CarryLayout::kDen;
   static constexpr unsigned kOperandBase = kFixedBytes + kSchedulers * kScratchBytes;
 };
 
@@ -108,7 +99,6 @@ struct CarryShapeLayout {
   static constexpr unsigned kImageBytes = kVolume * 2 * (Share + CarryLayout::kDen);
   static constexpr unsigned kSegment = kVolume / (Share / 8);
   static constexpr unsigned kReadWarp = CarryBlock::kQuarter;
-  static constexpr unsigned kPartialSlots = CarryBlock::kSchedulers / kParts;
 };
 
 }  // namespace fsla::plan

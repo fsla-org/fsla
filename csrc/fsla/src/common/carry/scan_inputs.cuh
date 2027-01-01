@@ -3,7 +3,7 @@
 // Each scan grid consumes the planner's writer-strided records.
 #pragma once
 
-#include "carry/blackwell/inputs.cuh"
+#include "common/carry/inputs.cuh"
 #include "plan/carry_backward.h"
 
 namespace fsla::carry::pullback {

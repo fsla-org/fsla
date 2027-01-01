@@ -19,10 +19,11 @@ Keep the workspace live through that scan. No plan observes the other scan or an
 
 Use the forward 4,096-token window, channel share s of 32 below 64 channels and 64 otherwise,
 and V equal to the smaller of the aligned leaf count and 32,768/s. All channel slices of
-a writer consume the same geometry. Four independent instruction producers each serve one
-group of four worker warps. For deposit tile size F, fragment n = min(F,2s), and b = 128/s
-banks there are ceil(V/(bn)) persistent destinations. Four or more destinations use four
-groups sequentially for each phase. Otherwise two groups deposit while two contract. The
+a writer consume the same geometry. Four independent instruction producers feed two twelve-warp
+teams. For deposit tile size F, fragment n = min(F,2s), and b = 128/s banks,
+there are ceil(V/(bn)) persistent destinations. Four or more destinations use
+four deposit streams. Otherwise two streams suffice. Contraction always uses
+all four streams. Team t serves stream t and, when present, t+2. The
 window's old state is captured before its first update. The image contains s contiguous
 BF16 channels and a separate scalar mass word per leaf.
 

@@ -3,7 +3,7 @@
 // State traffic is confined to the two ends of a call.
 #pragma once
 
-#include "carry/blackwell/image.cuh"
+#include "common/carry/image.cuh"
 #include "common/state_page.cuh"
 
 namespace fsla::carry::blackwell {

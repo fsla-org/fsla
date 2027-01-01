@@ -9,13 +9,11 @@ The next read sees the newly folded state. A requested export uses the final fol
 
 ## Shared carry components
 
-The headers under `csrc/fsla/src/common/carry/` define the instruction and packet formats,
-page credits, projected mask walk, digit transfers, expansion, fold issue, physical state mapping,
-publication credits and the backward scan’s channel transpose. The planner uses the same package for level ranking,
-visit probabilities and range reductions. It owns the scoring policy and the final plan.
-
-The Blackwell kernel owns its launch operands, stream assignment, phase transitions, pipeline
-layout and completion order. Its physical storage uses the [resource helpers](../pipelining.md#sharing-a-resource).
+The headers under `csrc/fsla/src/common/carry/` implement the launch geometry, scheduler,
+page delivery, digit and scale supply, fold issue, physical state mapping, publication
+and direct value drain for all three numerical passes. The forward readout and the
+scan contractions consume different operands. Each pass uses its own plan record
+and the same [resource helpers](../pipelining.md#sharing-a-resource).
 A page credit, an operand completion and capture of a team result advance on different events.
 Keep the counters separate even when two resources use the same depth.
 
@@ -303,12 +301,13 @@ join after publication, readout and fold, including empty and unassigned ranks.
 
 ## Storage and register grants
 
-Use CarryBlock::Forward for the launch, occupancy query and prefill admission.
+Use CarryBlock::Teams for launch, occupancy and admission in all three passes.
 Its 896 threads enter at 72 registers each. Digit groups return registers
 to reach 40 per thread, and value groups return registers to reach 64.
+For descending execution, digit groups return eight more per thread
+so value groups can retain the entry grant for paired FP32 seeds.
 The producer and expansion groups take 96 each. The total after redistribution
-is 63,488 of the 64,512 entry registers. CarryBlock::Scan retains 640 threads
-with 96 registers each for the backward launches.
+is 63,488 of the 64,512 entry registers.
 
 Keep the 16 KiB control prefix and 92 KiB reservation for image and routes.
 The next 4 KiB contain 1 KiB of selectors, 1 KiB of coordinates and eight

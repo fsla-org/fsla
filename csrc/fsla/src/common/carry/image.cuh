@@ -3,7 +3,7 @@
 // The same fold-coordinate transform serves state import, publication and export.
 #pragma once
 
-#include "carry/blackwell/schedule.cuh"
+#include "common/carry/schedule.cuh"
 #include "common/carry/fold_tiles.cuh"
 #include "common/atoms/math.cuh"
 #include "common/atoms/tensor.cuh"

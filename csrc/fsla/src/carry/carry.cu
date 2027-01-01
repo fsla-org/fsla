@@ -7,7 +7,7 @@
 #include <bit>
 
 #include "carry/blackwell/launch.cuh"
-#include "carry/blackwell/inputs.cuh"
+#include "common/carry/inputs.cuh"
 #include "carry_plan/api.cuh"
 #include "carry_plan/blackwell/launch.cuh"
 #include "common/arch_runtime.cuh"

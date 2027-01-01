@@ -3,7 +3,7 @@
 // The supplier drains its own quarter after the final input commit.
 #pragma once
 
-#include "carry/blackwell/image.cuh"
+#include "common/carry/image.cuh"
 #include "common/carry/read_band.cuh"
 #include "common/atoms/reduce.cuh"
 
@@ -47,11 +47,11 @@ struct ReadDrain {
             ops::taken_here(vectors(first, width, Share))};
   }
 
-  template <unsigned Share>
+  template <unsigned Share, bool Joint = true>
   __device__ static void run(const Binding& shape, unsigned lane, ReadRows rows, unsigned row,
                              float scale) {
     const unsigned width = shape.width, first = shape.first, released = shape.release;
-    const auto base = row + (lane < rows.count ? rows.id : 0u);
+    const auto base = row + (Joint && lane < rows.count ? rows.id : 0u);
     const unsigned blocks = (rows.count + 15) >> 4;
     if (!blocks) {
       ops::before_tensor_handoff();
@@ -62,11 +62,12 @@ struct ReadDrain {
     for (unsigned half = 0; half < blocks; ++half) {
       const unsigned index = token(half, lane);
       const auto output = ops::lane_broadcast(base, index);
-      const auto product = __uint_as_float(ops::lane_broadcast(__float_as_uint(scale), index));
+      const auto product =
+          Joint ? __uint_as_float(ops::lane_broadcast(__float_as_uint(scale), index)) : 1.0f;
       auto* ptr = ops::pin_address(shape.numerator + std::uint64_t(output) * width);
       const ops::TensorAddress tensor{shape.partial + (half << 20)};
       ops::TensorQuartet mass{};
-      if (!first) mass = ops::read_tensor_rows(tensor + Share);
+      if (Joint && !first) mass = ops::read_tensor_rows(tensor + Share);
       constexpr unsigned groups = Share / 8;
       ops::TensorQuartet values[groups];
       static_for<groups>([&](auto j) { values[j] = ops::read_tensor_rows(tensor + 8 * j); });
@@ -75,8 +76,9 @@ struct ReadDrain {
         ops::before_tensor_handoff();
         resource::Credit::release(released, lane == 0);
       }
-      ops::red_global_add_f32_if(shape.denominator + output, mass.values[0] * product,
-                                 !first && lane < 16 && index < rows.count);
+      if constexpr (Joint)
+        ops::red_global_add_f32_if(shape.denominator + output, mass.values[0] * product,
+                                   !first && lane < 16 && index < rows.count);
       const unsigned active = index < rows.count ? shape.groups : 0u;
       float scaled[4 * groups];
       static_for<groups>([&](auto j) {

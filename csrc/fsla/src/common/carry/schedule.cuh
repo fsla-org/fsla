@@ -5,13 +5,12 @@
 
 #include <type_traits>
 
-#include "carry/blackwell/inputs.cuh"
+#include "common/carry/inputs.cuh"
 #include "common/carry/scan.cuh"
 #include "common/carry/read_schedule.cuh"
 #include "common/carry/publication.cuh"
 #include "common/carry/state_map.cuh"
 #include "common/resource/shard.cuh"
-#include "common/resource/turn.cuh"
 #include "common/carry/fold_schedule.cuh"
 
 namespace fsla::carry::blackwell {
@@ -45,18 +44,13 @@ struct PagePair {
 };
 
 struct TeamStage {
-  std::uint64_t done[2], read_done, digits[Layout::kStreamWarps];
+  std::uint64_t done[2], read_done;
 
   __device__ void initialize() {
     static_for<2>([&](auto i) { ops::mbar_init(ops::smem_addr(&done[i]), 1); });
     ops::mbar_init(ops::smem_addr(&read_done), 1);
-    static_for<Layout::kStreamWarps>(
-        [&](auto q) { ops::mbar_init(ops::smem_addr(&digits[q]), 1); });
   }
 };
-
-using StripeTurn = resource::TensorTurn<Layout::kStreamWarps>;
-inline constexpr unsigned kTurnPairs = Layout::kSchedulers / 2;
 
 //: A landing has one TMA writer and one rank that captures the projected digits.
 //: Input completions wrap within a stripe. A separate result credit
@@ -78,7 +72,7 @@ struct alignas(16) ReadEdges {
 struct CarryPrefix {
   resource::Shards<IdStage, Layout::kSchedulers> ids;
   PageRing ring;
-  resource::Shards<TeamStage, Layout::kSchedulers> stage;
+  resource::Shards<TeamStage, Layout::kReadTeams> stage;
   MaskBox traversal[2];
   StateMap mapping;
   plan::CarryRoute route;
@@ -93,7 +87,6 @@ struct CarryPrefix {
   };
 
   uint4 fold_origins[16];
-  resource::Shards<StripeTurn, kTurnPairs> turns;
   ReadEdges readers[Layout::kReadTeams];
 };
 
@@ -106,7 +99,7 @@ struct alignas(16) ServiceEdges {
 };
 
 inline constexpr unsigned kServiceOffset = Layout::kCoordinates * Layout::kWorkers;
-static_assert(Layout::Forward::kRoleWarps * sizeof(ServiceEdges) + kServiceOffset
+static_assert(Layout::Teams::kRoleWarps * sizeof(ServiceEdges) + kServiceOffset
               <= Layout::kControlBytes);
 
 __device__ inline ServiceEdges& service_edges(CarryPrefix& arena, unsigned team, unsigned rank) {
