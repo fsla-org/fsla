@@ -163,7 +163,7 @@ individual shared addresses can also call the static `Credit` operations directl
 and release take the free barrier address. Publish and acquire take the ready barrier address.
 
 The [carry page ring](blackwell/carry.md#resource-lifetime) uses an embedded credit with
-one writer warp and four reader warps. The reader can return a credit after its last
+one writer warp and twelve reader warps in forward carry. A reader can release after its last
 payload capture even if it still has arithmetic to perform on the captured values.
 Carry image publication keeps a detached credit in the control region. The image has
 its own layout and the peer reuse protocol counts all readers before returning a credit.

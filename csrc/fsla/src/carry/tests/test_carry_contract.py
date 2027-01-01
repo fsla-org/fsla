@@ -259,7 +259,7 @@ def test_continuation_matches_whole_carry(widths, sparse, channels):
 @pytest.mark.parametrize("live", [(1, 1), (None, None)], ids=["sparse-read", "dense-read"])
 @pytest.mark.parametrize("channels", [32, 64])
 def test_read_only_windows_preserve_full_precision_mass(live, channels):
-    """Even when readout reuses the mass columns, the state must retain bits below BF16 precision."""
+    """Readout must preserve the unrounded mass columns across every window."""
     import fsla
     from fsla.ops.carry import carry
     from fsla.ops.window import window_of
@@ -276,6 +276,30 @@ def test_read_only_windows_preserve_full_precision_mass(live, channels):
                    state_in=state._plane, state_out=state._plane)
     assert (den > 0).all()
     assert torch.equal(state.materialize()[0, 0, :, -1], entry[0, :, -1])
+
+
+@pytest.mark.parametrize("widths", [(16,), (32,), (64,), (32, 32), (16, 16, 16, 16)])
+def test_result_ready_survives_repeated_input_port_reuse(widths):
+    """Exercise one, two and four K=16 steps, including input parity wraps within a stripe."""
+    from fsla_devtools.compare import assert_slots_close
+
+    import fsla
+    from csrc.fsla.src.carry.tests import oracle_pair
+    from fsla.ops.window import window_of
+    from measure.cells.decode import seed
+    from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM
+
+    tokens = window_of() if len(widths) == 2 else 192
+    bundle = _bundle(widths, 64, shape=(1, tokens, 1), empty_prefix=tokens)
+    state = fsla.dense_state(bundle[0].topology, batch=1, write_heads=1, d_v=64, device=bundle[1].device)
+    leaves = state.shape[2]
+    entry = torch.arange(leaves * 65, device=bundle[1].device).reshape(1, leaves, 65).float() % 31
+    seed(state, entry)
+    call = oracle_pair.Call(*bundle, entry=state, carried=True)
+    got = oracle_pair.subject(call)
+    want, cells = oracle_pair.reference(call)
+    for slot, rule in (("num", CARRY_NUM), ("den", CARRY_DEN)):
+        assert_slots_close(got[slot], want[slot], rule=rule, what=slot, cell=cells[slot])
 
 
 def test_empty_fold_preserves_the_next_read_landing():
@@ -568,7 +592,7 @@ def test_mixed_local_and_distributed_publications():
     num, den = carry(routes, values, masks, density, call_descriptor(routes, values, state, serving="carry"),
                      state_in=state._plane, state_out=state._plane, workspace=workspace)
     plan = workspace.cpu().numpy()
-    assert publication_group(plan, 0) in (2, 4)
+    assert publication_group(plan, 0) in (2, 4, 8, 16)
     assert publication_group(plan, 1) == 1
     got = {"num": num.transpose(1, 2), "den": den.transpose(1, 2), "state": state.materialize()}
     for slot, rule in (("num", CARRY_NUM), ("den", CARRY_DEN), ("state", CARRY_STATE)):

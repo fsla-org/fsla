@@ -48,6 +48,16 @@ struct TensorQuartet {
   float values[4];
 };
 
+//: Half warps take four adjacent channels each from the same sixteen rows.
+__device__ __forceinline__ TensorQuartet read_tensor_rows(TensorAddress address) {
+  TensorQuartet x;
+  asm volatile("tcgen05.ld.sync.aligned.16x32bx2.x4.b32 {%0,%1,%2,%3}, [%4], 4;"
+               : "=f"(x.values[0]), "=f"(x.values[1]), "=f"(x.values[2]), "=f"(x.values[3])
+               : "r"(address.value)
+               : "memory");
+  return x;
+}
+
 __device__ __forceinline__ TensorQuartet read_tensor_quartet(TensorAddress address) {
   TensorQuartet x;
   asm volatile("tcgen05.ld.sync.aligned.32x32b.x4.b32 {%0,%1,%2,%3}, [%4];"

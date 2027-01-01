@@ -36,8 +36,8 @@ def _layer():
     return fsla.FSLA(fsla.Routing((5, 7), write, (read, read), bias=True), hidden_size=16, num_heads=3, d_v=5)
 
 
-@pytest.mark.parametrize("family", ["prefill_backward", "produce_prefill_backward"])
-def test_native_backward_descriptors_withhold_every_unimplemented_entry(family):
+def test_native_producer_backward_descriptor_refuses_unimplemented_entry():
+    family = "produce_prefill_backward"
     tool = Path(__file__).resolve().parents[2] / "csrc/fsla/plan_tool"
     device = ",".join(f"{k}={v}" for k, v in registry.device_point().items())
     assert not registry.contexts(family)
@@ -52,18 +52,18 @@ def test_native_backward_descriptors_withhold_every_unimplemented_entry(family):
             assert run.returncode and "OWED" in run.stderr and all(k in run.stderr for k in kernels), run.stderr
 
 
-@pytest.mark.parametrize("serving", ["readout_backward", "intra_backward"])
-def test_backward_entry_is_served_independently_at_every_depth(serving):
+def test_attention_backward_is_served_at_every_depth():
     tool = Path(__file__).resolve().parents[2] / "csrc/fsla/plan_tool"
     device = ",".join(f"{k}={v}" for k, v in registry.device_point().items())
-    for ctx, kernels in registry.owed("prefill_backward"):
-        assert serving not in kernels
+    contexts = registry.contexts("prefill_backward")
+    assert len(contexts) == 4 and not registry.owed("prefill_backward")
+    for ctx in contexts:
         facts = {k: ctx.facts[k][0] for k in registry.kernel_schema("prefill_backward")}
         for width in range(8, 129, 8):
             facts["d_v"] = width
             call = ",".join(f"{k}={v}" for k, v in facts.items())
             run = subprocess.run([str(tool), "--kernel", "prefill_backward", "--device", device,
-                                  "--call", call, "--serving", serving],
+                                  "--call", call],
                                  text=True, capture_output=True, timeout=30)
             assert run.returncode == 0, run.stderr
 
@@ -74,7 +74,7 @@ def test_training_rejects_owed_descriptors_before_forward(monkeypatch, length):
     layer = _layer().cuda()
     x = torch.randn(1, length, 16, device="cuda", dtype=torch.bfloat16)
     monkeypatch.setattr(training, "launch_prefill", lambda *a, **kw: pytest.fail("producer reached"))
-    with pytest.raises(KernelNotBuilt, match="carry_backward_read"):
+    with pytest.raises(KernelNotBuilt, match="produce_prefill_backward"):
         layer(x)
     with pytest.raises(KernelNotBuilt, match="produce_prefill_backward"):
         backward.projection_descriptor(x, layer.routing, layer._weights(x), 1)

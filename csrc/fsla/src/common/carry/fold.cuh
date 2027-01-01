@@ -32,13 +32,14 @@ struct FoldGeometry {
 struct FoldRun {
   unsigned destination, first, rounds;
   unsigned ab, cd;
+  unsigned term = 0;
 
   __host__ __device__ constexpr uint4 encode(unsigned origin) const {
-    return {origin, destination | (first << 8) | ((rounds - 1) << 16), ab, cd};
+    return {origin, destination | (first << 8) | ((rounds - 1) << 16) | (term << 24), ab, cd};
   }
 
   __host__ __device__ static constexpr FoldRun decode(uint4 v) {
-    return {v.y & 255, (v.y >> 8) & 255, 1 + ((v.y >> 16) & 255), v.z, v.w};
+    return {v.y & 255, (v.y >> 8) & 255, 1 + ((v.y >> 16) & 255), v.z, v.w, v.y >> 24};
   }
 
   __host__ __device__ constexpr unsigned length(unsigned bank) const {

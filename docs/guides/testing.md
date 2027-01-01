@@ -227,6 +227,32 @@ preconditions. The decode step is the live example: its STATE is class (a) — t
 so a written leaf's bytes are a function of its old bytes and the token alone — while its `y` is class (b), each head's
 partials added in arrival order ([`docs/specs/kernels/decode.md`](../specs/kernels/decode.md)).
 
+### Segmented prefill
+
+A whole-window cut preserves the intra and carry partition. Anchor both executions to the same
+FP64 recurrence on their supplied routes and values. Keep the oracle state in FP64 across windows.
+The additional consistency check compares the executions directly.
+
+At every affected window, replay each prefix on separate storage. Use the actual handoff when
+the window starts a segment. Check the two snapshots for state agreement first, including each
+earlier store and both snapshot stores. Later snapshots include the effect of all earlier cuts
+and intervening writes. A diagnostic snapshot never feeds the next window.
+
+A live accumulator observed through a stored prefix lies within the declared two s24 quanta
+of that snapshot. A reloaded entry is exact and mass has no s24 error. Round both endpoints of
+each interval to BF16, as carry does when publishing its read image. The largest cross-interval
+distance bounds the change at that leaf by monotonicity. A store onto a BF16 midpoint can
+move the image a whole BF16 step. A leaf whose images coincide contributes zero.
+
+Project these gaps through the nonnegative read weights, summed over terms, to get numerator
+and mass changes Δn and Δm. For whole and split ratios, subtraction gives the change bounded
+by (Δn + |whole ratio| Δm) divided by the split denominator including epsilon. Bound the
+whole ratio by its BF16 output magnitude divided by 1 − 2⁻⁸. Use the existing readout share s
+to bound read coefficient and accumulation amplification by 1 + s and the denominator from
+below by 1 − s times its reference. The resulting term belongs only to the pair comparison.
+The pair also charges 2⁻²⁰ of the peak for FP32 ordering and 2⁻⁷ of the slot for the two final
+BF16 roundings. The separate FP64 checks receive no pair allowance.
+
 ## The build-shape gates
 
 Each of these guards a property of the BUILD whose failure leaves every other gate green.

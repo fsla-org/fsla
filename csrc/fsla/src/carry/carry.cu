@@ -11,6 +11,8 @@
 #include "carry_plan/api.cuh"
 #include "carry_plan/blackwell/launch.cuh"
 #include "common/arch_runtime.cuh"
+#include "common/carry/cluster_policy.cuh"
+#include "common/carry/operands.cuh"
 #include "common/select.cuh"
 #include "common/state_page.cuh"
 #include "plan/environment.h"
@@ -32,22 +34,18 @@ unsigned cluster_width(const plan::CarryCall& call, std::int64_t writers, int sm
   const auto per_writer = call.boxes_per_writer();
   const auto boxes = static_cast<unsigned>(writers * per_writer);
   const auto blocks = std::int64_t{boxes} * call.slices();
-  const auto waves = (blocks + sms - 1) / sms;
   unsigned chosen = 1;
   const auto arm = call.arm;
   arm_switch<CarryArmSet>({arm.levels, arm.share, arm.window, 0}, [&](auto key) {
     using Row = decltype(key);
-    for (unsigned width = plan::CarryBlock::kMaxCluster; width > 1; width /= 2) {
-      if (per_writer % width) continue;
-      int resident = 0;
-      FSLA_CUDA_CHECK(
-          (blackwell::capacity<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(
-              boxes, call.slices(), width, &resident)));
-      if (resident > 0 && waves * resident * width >= blocks) {
-        chosen = width;
-        break;
-      }
-    }
+    chosen = physical_cluster(
+        blocks, per_writer, sms, plan::CarryBlock::kMaxCluster, [&](unsigned width) {
+          int resident = 0;
+          FSLA_CUDA_CHECK(
+              (blackwell::capacity<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(
+                  boxes, call.slices(), width, &resident)));
+          return resident;
+        });
   });
   return chosen;
 }
@@ -81,31 +79,6 @@ void DigitMaps::encode(unsigned level, void* base, unsigned width, std::uint64_t
 namespace {
 using I64 = std::int64_t;
 
-struct Range {
-  const char* name;
-  std::uintptr_t start, end;
-
-  static Range of(const Tensor& t, const char* name) {
-    const auto p = reinterpret_cast<std::uintptr_t>(t.const_data_ptr());
-    return {name, p, p + t.numel() * t.element_size()};
-  }
-
-  void disjoint(const Range& b) const {
-    STD_TORCH_CHECK(end <= b.start || b.end <= start, name, " overlaps ", b.name);
-  }
-};
-
-Range validate(const Tensor& t, int device, Dtype dtype, Shape expected, const char* name,
-               unsigned alignment = alignof(uint4)) {
-  check_operand(t, dtype, device, name);
-  const auto dims = t.sizes();
-  STD_TORCH_CHECK(
-      dims.size() == expected.size() && std::equal(dims.begin(), dims.end(), expected.begin()),
-      name, " needs ", shape(expected), ", got ", shape(dims));
-  const auto range = Range::of(t, name);
-  STD_TORCH_CHECK(range.start % alignment == 0, name, " requires ", alignment, "-byte alignment");
-  return range;
-}
 }  // namespace
 
 void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<Tensor> masks,

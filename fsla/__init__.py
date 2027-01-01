@@ -34,9 +34,12 @@ API would force a break at the next one for a reason that is not an API reason.
 allocator caps -- every one of them is how the op RUNS rather than what the model IS,
 and the op decides how it runs, inside the call.
 
+During 0.x, patches preserve the public API. Minor releases may change it with explicit migration guidance.
+From 1.0 onward, breaking public API changes require a major version.
+
 | Group | Names | Stability |
 |---|---|---|
-| op | `prefill`, `decode_step` | STABLE, semver-major to break |
+| op | `prefill`, `decode_step` | STABLE |
 | feature map | `RouteFactors`, `Masks`, `masks_and_density`, `density_of_masks`, `Routing` | STABLE |
 | scaled blocks | `ScaledBlock` (a routing level-side's rows) | STABLE |
 | layer | `FSLA`, `LayerContinuation` | STABLE |
@@ -49,7 +52,7 @@ and the op decides how it runs, inside the call.
 | oracle | `naive_fsla` | STABLE signature, EXACT semantics — it is the definition |
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from typing import TYPE_CHECKING
 

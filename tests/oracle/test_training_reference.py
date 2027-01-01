@@ -32,7 +32,7 @@ def _fixed_reference(call, strategy=None):
 def test_owed_workspace_prevents_default_selection():
     cell = by_name("layer-dense-softmax-4-T40-w96-b3-dv32-h2-s7")
     call = training.prepare(cell, {})
-    with pytest.raises(KernelNotBuilt, match="carry_backward_read"):
+    with pytest.raises(KernelNotBuilt, match="produce_prefill_backward"):
         training.subject(call)
     assert call.selection is None
     with pytest.raises(RuntimeError, match="observed execution plan"):

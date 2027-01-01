@@ -14,40 +14,21 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: fsla-org/fsla-devtools/.github/actions/graph@c496de4da538c163be3863a0e87eea0a8a22d914
+      - uses: fsla-org/fsla-devtools/.github/actions/graph@97c852823de822b04f290689fb084acb24e52870
       - name: Prepare the local cache directory
         run: mkdir -p "$HOME/.cache/fsla/nativelink"
-      - name: Build twice with independent action caches
+      - name: Qualify the candidate on the host
         shell: bash
         run: |
-          for pass in 1 2; do
-            output="$RUNNER_TEMP/ob-$pass"
-            flags=(--config=gate --remote_download_outputs=toplevel --disk_cache= --remote_cache= --noremote_accept_cached)
-            bazel --output_base="$output" build "${flags[@]}" //:library //:library_distributed
-            sha256sum .bazel/bin/fsla_cu13/_C.abi3.so > "$RUNNER_TEMP/development-$pass.sha256"
-            bazel --output_base="$output" run "${flags[@]}" //:wheels -- --out "$RUNNER_TEMP/wheels-$pass"
-            bazel --output_base="$output" clean --nogpu_work --expunge
-          done
-          cmp "$RUNNER_TEMP/development-1.sha256" "$RUNNER_TEMP/development-2.sha256"
-          diff -r "$RUNNER_TEMP/wheels-1" "$RUNNER_TEMP/wheels-2"
-      - name: Check the same artifacts on both Python and PyTorch pairs
-        shell: bash
-        run: |
-          check=(bazel run --config=gate //tools:wheels -- --check "$RUNNER_TEMP/wheels-1" --driver-optional)
-          log="$RUNNER_TEMP/install.log"
-          "${check[@]}" 2>&1 | tee -a "$log"
-          "${check[@]}" --python 3.11 --torch 2.14.0+cpu 2>&1 | tee -a "$log"
-          "${check[@]}" --python 3.10 --torch 2.13.0+cu130 2>&1 | tee -a "$log"
-          "${check[@]}" --python 3.11 --torch 2.14.0+cu130 2>&1 | tee -a "$log"
+          bazel run //tools:release -- host "$RUNNER_TEMP/candidate" --driver-optional 2>&1 | tee "$RUNNER_TEMP/qualification.log"
       - uses: actions/upload-artifact@v4
         with:
           name: candidate-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/wheels-1/
-            ${{ runner.temp }}/development-1.sha256
+          path: ${{ runner.temp }}/candidate/wheels/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: install-${{ github.sha }}
-          path: ${{ runner.temp }}/install.log
-          if-no-files-found: warn
+          name: qualification-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/qualification.log
+            ${{ runner.temp }}/candidate/*.jsonl

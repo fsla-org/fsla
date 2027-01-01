@@ -41,11 +41,12 @@ struct DigitTransfer {
 
   //: @region digit_transfer
   __device__ void start(const unsigned (&x)[Levels], unsigned count, bool identity, unsigned first,
-                        ops::SmemAddr coordinates, ops::SmemAddr bar) const {
+                        ops::SmemAddr coordinates, ops::SmemAddr bar, unsigned offset = 0) const {
     const auto groups = groups_for(count);
     ops::mbar_expect_bytes(bar, {groups * group_bytes});
     if (identity) {
-      static_for<Levels>([&](auto i) { ops::stage_box_2d(raw[i], handle[i], x[i], first, bar); });
+      static_for<Levels>(
+          [&](auto i) { ops::stage_box_2d(raw[i] + offset, handle[i], x[i], first, bar); });
     } else {
 #pragma unroll 1
       for (unsigned g = 0; g < groups; ++g) {
@@ -54,7 +55,7 @@ struct DigitTransfer {
         const auto j = ops::taken_here(g);
         static_for<Levels>([&](auto i) {
           const auto stride = i == Levels - 1 ? leading_stride : group_stride(16);
-          ops::stage_four_rows(raw[i] + j * stride, handle[i], x[i] & 255u, ids, bar);
+          ops::stage_four_rows(raw[i] + offset + j * stride, handle[i], x[i] & 255u, ids, bar);
         });
       }
     }

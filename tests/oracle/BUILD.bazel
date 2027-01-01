@@ -385,6 +385,7 @@ filegroup(
 
 dir_device_test(
     name = "test_training_reference",
+    tags = ["release"],
     dir = "oracle",
     data = [
         ":layer_training",
@@ -411,7 +412,7 @@ kernel_oracle(
         arm(
             cell,
             owed = "Layer autograd requires complete attention and producer backward coverage",
-            raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_read",
+            raises = "KernelNotBuilt: .*descriptor owed to .*produce_prefill_backward",
             timeout_s = 180,
         )
         for cell in BACKWARD_ORACLE

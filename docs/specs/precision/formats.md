@@ -61,6 +61,15 @@ adjoint boundaries. The FP32 mass adjoint can be negative. Forward storage and i
 rounding use identity cotangent transport. Any narrowing of signed contractions requires its
 own numerical comparison.
 
+The ascending carry contraction stages the FP32 numerator seed in BF16. As with
+the forward state image, an extreme finite operand can overflow this conversion.
+For example, take two equally weighted leaves with masses 0.5 and channel states
++0.25 and −0.25. The joint numerator is zero and the denominator is 0.5. With a
+BF16 output cotangent of 2¹²⁷, division by 0.5 plus the readout epsilon gives a
+finite FP32 seed that rounds to infinity in BF16. Both exact read derivatives are
+finite. The conversion uses ordinary rounding without saturation. Error bounds
+for normal finite arithmetic do not cover this range failure.
+
 ## Why
 
 Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".

@@ -10,6 +10,8 @@ mode so a local source tree cannot shadow the installed package.
 | [Stateful layer on B200](../../tests/integration/stateful_layer.py) | `python -I stateful_layer.py` | `Stateful layer passed` |
 | [Direct operations on B200](../../tests/integration/low_level.py) | `python -I low_level.py` | `Low-level inference passed` |
 
+[Configure the layer](configuration.md) to choose routing, state dimensions and a prefill budget.
+
 ## Check the recurrence by hand
 
 The CPU example uses the core package alone with PyTorch and einops. Call
@@ -99,8 +101,9 @@ output to 7 channels. The layer handles this automatically through its projectio
 ## Compatibility and support
 
 Use names exported by [the package root](../../fsla/__init__.py), listed by `fsla.__all__`.
-Breaking changes to this public surface require a major version. Check the release notes for
-migration instructions before moving between major versions. Keep the core and plugin versions
+During 0.x, patches preserve compatibility. A minor release may change the public API with explicit
+migration guidance. From 1.0 onward, breaking public API changes require a major version.
+Read the release notes before upgrading. Keep the core and plugin versions
 identical and rebuild live state from the input prefix after upgrading. Internal modules,
 producer helpers and serialized kernel buffers carry no such compatibility guarantee.
 

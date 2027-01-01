@@ -17,6 +17,21 @@ struct ReadLanding {
   //: FIXED by the five high bits of each byte in the packed origin word.
   static constexpr unsigned kOrigin = 0xf8f8f8f8u;
 
+  //: Aligned tile origins leave every varying digit bit disjoint.
+  //: The lowest high-nibble bit above the band offset sets the period.
+  template <int Levels>
+  __host__ __device__ static unsigned period(const MaskBox& box, unsigned read,
+                                             unsigned band_bits) {
+    unsigned varying = 0;
+    static_for<Levels>([&](auto i) {
+      const auto bits = (box.extent_shift >> (8 * i)) & 255;
+      const auto shift = (box.digit_shift >> (8 * i)) & 255;
+      varying |= (((1u << bits) - 1) & ~15u) << shift;
+    });
+    const unsigned changes = (varying | read) >> band_bits;
+    return changes ? changes & -changes : 1u;
+  }
+
   __host__ __device__ static constexpr unsigned encode(unsigned x, unsigned previous, bool first) {
     const bool same = ((x ^ previous) & 0xf0f0f0f0u) == 0;
     return (x & kOrigin) | ((!first && same) ? kResident : 0);
@@ -50,7 +65,7 @@ __host__ __device__ uint4 read_entry(const MaskBox& box, unsigned list, unsigned
   return {head, spec[0], spec[1], spec[2]};
 }
 
-template <unsigned Rows>
+template <unsigned Rows, bool Gradient = false>
 struct ReadProgram {
   using Stripe = ReadStripe<Rows>;
   ReadAssignment owner;
@@ -66,10 +81,17 @@ struct ReadProgram {
     return limit < count ? limit : count;
   }
 
+  //: A bundle never crosses a term boundary. The upper nibble survives
+  //: replacing a full-window run with its next consecutive stripe.
+  __host__ __device__ constexpr unsigned encode(ReadRun run) const {
+    if constexpr (Gradient) return run.encode() | ((first >> tile_bits) << 28);
+    return run.encode();
+  }
+
   __device__ Instruction record(ReadRun run, bool live) const {
     const unsigned x =
         ops::load_shared_u32_if(ops::smem_addr(bands) + 16 * (run.tile << band_shift), live);
-    return {{run.encode(), origin, output, x & ReadLanding::kOrigin},
+    return {{encode(run), origin, output, Gradient ? x : x & ReadLanding::kOrigin},
             {x & 240u, (x >> 8) & 240u, (x >> 16) & 240u, (x >> 24) & 240u}};
   }
 
@@ -81,8 +103,8 @@ struct ReadProgram {
     auto ins = record(Stripe::identity(tile, begin, end), writer.lane == 0);
 #pragma unroll 1
     for (unsigned at = begin; at < end; at += Stripe::kRepeats) {
-      ins.work.x = Stripe::identity(tile, at, end).encode();
-      writer.deliver(ids, ins, 1, 0, false, writer.lane);
+      ins.work.x = encode(Stripe::identity(tile, at, end));
+      writer.deliver<!Gradient>(ids, ins, 1, 0, false, writer.lane);
     }
   }
 
@@ -115,10 +137,10 @@ struct ReadProgram {
       const auto offset = local * Rows + 16 * packet;
       const auto length = ops::lane_broadcast(size, list);
       const auto ins = record(run, present);
-      writer.deliver(ids, ins, ops::bit_count(mask), IdStage::base(list, width) + offset,
-                     lane / Stripe::kPackets < Stripe::kCapacity
-                         && at + lane / Stripe::kPackets < total && offset < length,
-                     slot);
+      writer.deliver<!Gradient>(ids, ins, ops::bit_count(mask), IdStage::base(list, width) + offset,
+                                lane / Stripe::kPackets < Stripe::kCapacity
+                                    && at + lane / Stripe::kPackets < total && offset < length,
+                                slot);
     }
   }
 };

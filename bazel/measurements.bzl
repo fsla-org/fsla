@@ -231,6 +231,7 @@ kernel_inspect = macro(
 def _kernel_sanitize_impl(name, visibility, tests, exceptions, tool_options, timeout):
     check_kernel_target(name, "sanitize")
     device_sanitize(
+        tags = ["release"],
         name = name,
         visibility = visibility,
         tests = tests,

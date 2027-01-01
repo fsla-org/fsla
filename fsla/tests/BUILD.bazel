@@ -206,6 +206,7 @@ cpu_test(
 
 device_test(
     name = "test_training_device",
+    tags = ["release"],
     file = "test_training",
     data = [
         "//:library",

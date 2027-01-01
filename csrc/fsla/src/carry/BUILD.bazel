@@ -93,14 +93,26 @@ kernel_checks(
     allow = [
         allow(
             "loop_convergence",
-            16,
-            "Two mass publication guards, four elected digit transfers, one mass guard and one vector-prefix dispatch with their joins.",
+            22,
+            "The value and expansion groups each have two mass publication guards. Three elected digit bursts and four drain guards also join.",
             where = {"share": [32]},
         ),
         allow(
             "loop_convergence",
-            20,
-            "Three mass publication guards including N128, four elected digit transfers and one mass guard and two vector-prefix dispatches with their joins.",
+            26,
+            "The value and expansion groups each have three mass publication guards including N128. Three elected digit bursts and four drain guards also join.",
+            where = {"share": [64]},
+        ),
+        allow(
+            "tensor_load_in_trip",
+            4,
+            "The direct drain captures four fixed eight-channel groups before scaling a sixteen-row block.",
+            where = {"share": [32]},
+        ),
+        allow(
+            "tensor_load_in_trip",
+            8,
+            "The direct drain captures eight fixed eight-channel groups together and releases before scaling the final block.",
             where = {"share": [64]},
         ),
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),

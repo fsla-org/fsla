@@ -20,6 +20,7 @@
 #include "plan/prefill_backward_arms.h"
 #include "plan/produce_prefill_backward/contract.h"
 #include "plan/prefill_arms.h"
+#include "plan/carry_backward_arms.h"
 #include "plan/produce_decode/contract.h"
 #include "plan/produce_decode_arms.h"
 #include "plan/produce_prefill/contract.h"
@@ -304,14 +305,39 @@ struct OwedMatcher {
   static bool launch_reflects(const Facts&) { return false; }
 };
 
-template <>
-struct ArmFamily<family::CarryBackwardPlan> : OwedMatcher<prefill_backward::Kernel> {};
+struct BackwardCarryMatcher {
+  using Facts = prefill_backward::Facts;
+  using Read = prefill_backward::Reader;
+  using Arm = BackwardCarryArm;
+  using Reach = BackwardCarryReach;
+  static constexpr std::array<const char*, 3> fields = {"levels", "share", "window"};
+  static constexpr const char* matcher = "csrc/fsla/src/common/plan/carry_backward_arms.h";
+
+  static constexpr Arm key(Arm a) { return a; }
+
+  static constexpr Reach reach(const Facts& d) { return backward_carry_reach(d); }
+
+  static constexpr Arm arm(const Facts& d) { return reach(d).one(); }
+
+  static std::string read(const Facts& d) {
+    return "levels=" + spell_interval(Read::levels(d)) + " d_v=" + spell_interval(Read::d_v(d));
+  }
+
+  static bool launch_reflects(const Facts& d) {
+    const auto key = arm(d);
+    return key[0] == Read::levels(d).lo && key[1] == CarryBlock::share(Read::d_v(d).lo)
+           && key[2] == carry_window<Read, CarryBlock::Scan>(d);
+  }
+};
 
 template <>
-struct ArmFamily<family::CarryBackwardRead> : OwedMatcher<prefill_backward::Kernel> {};
+struct ArmFamily<family::CarryBackwardPlan> : BackwardCarryMatcher {};
 
 template <>
-struct ArmFamily<family::CarryBackwardWrite> : OwedMatcher<prefill_backward::Kernel> {};
+struct ArmFamily<family::CarryBackwardRead> : BackwardCarryMatcher {};
+
+template <>
+struct ArmFamily<family::CarryBackwardWrite> : BackwardCarryMatcher {};
 
 template <>
 struct ArmFamily<family::IntraBackward> {

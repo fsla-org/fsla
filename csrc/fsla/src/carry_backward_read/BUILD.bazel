@@ -1,33 +1,78 @@
-"""Prepared backward entry. Timing refuses until its descriptor is served."""
+"""Ascending carry scan and read factor gradients."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
 load("//bazel:defs.bzl", "tree_part")
-load("//bazel:measurements.bzl", "kernel_time")
+load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
-load("//csrc/fsla:src.bzl", "header_selfcheck")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 load("//measure:backward.bzl", "BACKWARD_CLIMB", "BACKWARD_ORACLE", "BACKWARD_TIMING")
 
 package(default_visibility = ["//:__subpackages__"])
 
+exports_files(glob(["*.cuh", "*.cu"]), visibility = ["//:__subpackages__"])
+
+#: Sources used for the kernel inventory and inspection.
 filegroup(
     name = "sources",
-    srcs = ["api.cuh"],
+    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
 )
 
+#: Headers exposed to translation units through the shared include root.
 filegroup(
     name = "headers",
-    srcs = ["api.cuh"],
+    srcs = glob(["*.h", "*.cuh"], allow_empty = True),
 )
 
+#: Only CUDA headers take the double-include check.
 filegroup(
     name = "cuh",
-    srcs = ["api.cuh"],
+    srcs = glob(["*.cuh"]),
 )
 
+#: Compile each CUDA header independently.
 header_selfcheck(
     name = "header_selfcheck",
     directory = package_name().removeprefix("csrc/fsla/src/"),
-    headers = ["api.cuh"],
+    headers = glob(["*.cuh"]),
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
+
+#: The host dispatch unit selects from the generated arms.
+cuda_src_units(
+    name = "units",
+    srcs = ["carry_backward_read.cu"],
+)
+
+kernel_checks(
+    name = "check",
+    kernel = "carry_backward_read",
+    allow = [
+        allow(
+            "loop_convergence",
+            count + extra,
+            "Four active-nibble dispatches, primary and outside support, elected digit transfers, mass publication, and the scalar target guards each rejoin their issuing warp.",
+            where = {"levels": [levels], "share": [share]},
+        )
+        for levels, count in [(1, 18), (2, 26), (3, 30), (4, 34)]
+        for share, extra in [(32, 0), (64, 2)]
+    ] + [
+        allow(
+            "branch_around_access",
+            1,
+            "PTX predicates the isolated scalar gradient reduction. The assembler branches around it to leave an inactive destination untouched.",
+            where = {"levels": [2, 3]},
+        ),
+        allow("expansion_slow_call", 2, "Two TMEM deallocation guardrail traps are on the exit error path."),
+        allow("load_in_trip", 2, "Both seed vectors refill ahead. The same-trip consumers are backedge register moves after the previous row stores."),
+        allow("tensor_load_in_trip", 1, "One aligned sixteen-column load captures the whole line before the dot products can consume it."),
+    ],
+    sources = [":sources", "//csrc/fsla/src/carry_backward_read/blackwell:sources"],
+    units = [":units"],
 )
 
 kernel_time(
@@ -36,6 +81,7 @@ kernel_time(
     arm = "kernel_carry_backward_read",
     cells = BACKWARD_TIMING,
     climb_cells = BACKWARD_CLIMB,
+    requires = [":check.passed"],
 )
 
 [
@@ -46,9 +92,7 @@ kernel_time(
         arms = [
             arm(
                 cell,
-                owed = "carry_backward_read has no numerical arm yet",
-                raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_read",
-                timeout_s = 120,
+                timeout_s = 9,
             )
             for cell in BACKWARD_ORACLE
         ],
@@ -57,7 +101,42 @@ kernel_time(
     for suffix in ["", "_boundary"]
 ]
 
-tree_part(
-    name = "tracked",
-    files = TRACKED[package_name()],
+kernel_inspect(
+    name = "inspect",
+    visibility = ["//:__subpackages__"],
+    arm = "kernel_carry_backward_read",
+    cells = BACKWARD_TIMING,
+    package = package_name(),
+)
+
+kernel_sanitize(
+    name = "sanitize",
+    tests = ["csrc/fsla/src/carry_backward_read/tests/test_scan.py::test_one_cta_replay"],
+    timeout = "short",
+)
+
+kernel_obligations(
+    kernel = "carry_backward_read_kernel",
+    oracle = "csrc/fsla/src/carry_backward_read/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/carry_backward_read:sanitize",
+    phases = {"exempt": "the scan uses the plain numerical launch without stamps"},
+    manifest = "//csrc/fsla/src/carry_backward_read:check",
+    time = "//csrc/fsla/src/carry_backward_read:time",
+    stored = {"owed": "the data pin holds no isolated ascending scan session"},
+    floor = {"owed": "the data pin holds no ascending instruction stream"},
+    unit = "csrc/fsla/src/carry_backward_read/tests/test_scan.py",
+    integration = "tests/integration/test_backward_entries.py::test_partial_window_consumes_and_updates_scan_boundary",
+    first_run = "unit",
+    layout = "csrc/fsla/src/carry_backward_read/tests/test_layout.py::test_rectangle_round_trip",
+)
+
+kernel_lint(
+    name = "lint",
+    package = package_name(),
+    data = [
+        ":tracked",
+        "//csrc/fsla/src/carry_backward_read/blackwell:tracked",
+        "//:.clang-format",
+        "//tools/lint:tracked",
+    ],
 )

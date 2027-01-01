@@ -20,15 +20,15 @@ and the unused exponent padding. Never read or rewrite another slice's exponent 
 
 ### Roles
 
-One 640-thread CTA uses exactly two roles. Producers 0–3 own four independent streams.
-Worker group s consists of warps 4+4s through 7+4s. Each producer derives its assignment and
-mask addresses from immutable inputs. It needs no other producer's mask, prefix, count,
-phase or progress. This includes mask setup. The cooperative planning grid is a separate launch.
-Each execution lane pairs producer s with group s and has one ordered instruction stream.
-Its four worker warps independently execute complete runs over their assigned rows. The
-issuing warp remains fixed for a dependent accumulator. All tensor operations use one SM.
+An 896-thread CTA has four producer warps and two teams of twelve warps.
+Each producer derives its assignments, masks, counts and progress independently.
+The cooperative planning grid is a separate launch. In each team, one group
+loads digits, one loads values or drains results, and one expands coefficients
+and issues tensor operations. Each group has four ranks. Matching ranks work
+on the same operand rows. The value and expansion groups also own state I/O.
+Each accumulator has a fixed issuer. All tensor operations use one SM.
 State owners publish the read image directly into its destination. A publication group
-has one, two or four CTAs of a single writer and channel slice. It uses no dedicated
+has one, two, four, eight or sixteen CTAs of a single writer and channel slice. It uses no dedicated
 exchange warp, staging image or cross-stream arbiter.
 
 The device plan supplies geometry and the storage budget. A producer supplies the list operands
@@ -41,21 +41,18 @@ another implementation.
 
 ### Execution and ownership
 
-The plan fixes one of two modes per writer. Adjacent writers may use different modes.
 Before reading geometry, select the record by dividing the CTA's X index by the fixed number
 of boxes per writer. The physical cluster width divides that number, so every member uses the
-same record. State layout persists when a later call chooses a new geometry. The number of independent fold
-intervals determines worker ownership. With fewer than four intervals use concurrent
-execution. Groups 0 and 1 fold, and groups 2 and 3 read. Otherwise all four groups
-execute both phases sequentially. A group always
-uses its own producer. Let W be two or four respectively. Each phase numbers its groups
-from zero. There is no sequential mode with unequal counts. All groups publish, including
-those with empty work. Each group has four ranks covering 128 rows. Multiple physical
-fragments can reference the same projected mask. A worker owns a read stripe
-through its entire K range and all reductions. A fold run owns every packet
-repeat and issues into its assigned state interval.
+same record. State layout persists when a later call chooses a new geometry.
+Four producers distribute the fold intervals when at least four exist.
+Otherwise only streams 0 and 1 produce fold pages. All four produce read pages.
+Team t takes stream t and, when assigned, t+2 in alternating page order.
+After one stream closes, finish the other. Each warp follows this order
+independently and preserves both cursors between phases. The team owns
+each assigned fold interval and each complete read stripe through its reduction.
+Multiple physical fragments can reference the same projected mask.
 
-The worker and its producer share two independently credited slots. The producer
+Each producer has two independently credited slots. The producer
 may publish the next page while its worker executes the current one. Every
 rank can use its private phase parameters without consulting a peer. The
 assignment and register grant stay fixed across phases.
@@ -83,19 +80,27 @@ Repeat counts follow from the extents and the transport cut. No instruction depe
 predecessor's cursor. A page is a delivery unit. A 16-ID packet is an operand, never a
 separate dispatch or a synchronization request.
 
-Each page has a four-word header (run count, live packet bitmap, zero, zero), up to four
+Each page has a four-word header, up to four
 eight-word records and 32 packet columns. Count zero closes the current phase, including
 empty phases. A packet holds sixteen unsigned 16-bit window offsets, two per word in
 natural order, earlier ID in the low half. Pad with 65,535. Only a full 4,096-token
 identity list omits IDs. Consumers ignore non-live columns.
 
+The header holds the run count and live packet bitmap. Its last two words
+hold the absolute reader and output rows at the start of the window for
+a read page. They are zero on fold and close pages.
+
 | Word | Fold | Read |
 |---|---|---|
-| 0 | Absolute writer row at window start | Reference in bits 0–8, last row count minus one in 9–15, tile in 16–21 and repeats minus one in 22–27 |
-| 1 | Interval, first packet and repeats minus one in the low three bytes | Absolute reader row at term and window start |
-| 2 | First two bank lengths, low then high halfword | Absolute output row at window start |
-| 3 | Last two bank lengths, low then high halfword | First band digit origins to eight-byte precision, one byte per level |
+| 0 | Absolute writer row at window start | Quarter 0 |
+| 1 | Interval, first packet and repeats minus one in the low three bytes | Quarter 1 |
+| 2 | First two bank lengths, low then high halfword | Quarter 2 |
+| 3 | Last two bank lengths, low then high halfword | Quarter 3 |
 | 4–7 | Packed digit origins for ranks 0–3 | Transfer-aligned first X coordinate for each level |
+
+Each quarter word gives its packet reference in bits 0–8, its actual last
+row count (0–32) in 9–15, the tile in 16–21 and repeats minus one in 22–27.
+The producer adds two packet columns per preceding quarter to the reference.
 
 The packed digit origins and per-level transfer coordinates use the product
 order of the corresponding traversal. The final slot is the leading level.
@@ -111,41 +116,44 @@ Interval j takes b consecutive N-leaf fragments beginning at bj. Bank k referenc
 floor((bj+k)/A) or has length zero outside the box. Packet column i × max(1,b/A) +
 floor(k/A) gives the IDs for local repeat i. Identity lists use the first packet and
 repeat index. One delivery carries one fold run. An identity suffix can repeat 256 times.
-Fold worker j mod W updates the interval at column jN. Its mass uses octet j mod 4.
+For W fold producers, stream j mod W supplies team j mod 2 with the interval at column jN. Its mass uses octet j mod 4.
 
-Readout uses M=128. Number lists term-major. With T tiles per term and U lists total,
+Readout uses M=128 and W=4 producer streams. Number lists term-major. With T tiles per term and U lists total,
 take the largest L in {4,2,1} fitting T for which WL divides U, falling back to 1.
-Assign aligned L-list bundles round-robin. When U < W, list i receives workers
-[floor(Wi/U), floor(W(i+1)/U)). Divide its stripe count among those workers by
+Assign aligned L-list bundles round-robin. When U < W, list i receives streams
+[floor(Wi/U), floor(W(i+1)/U)). Divide its stripe count among those streams by
 the same rule. Only whole stripes change hands.
 
 A read run covers consecutive stripes of one list within a page. All but the last have
 M rows. Explicit references identify a first packet column. Identity references are
 32 plus the starting packet in the window. Advance by M/16 packets per stripe.
-In both modes the producer limits each read run to four stripes (512 tokens).
+The producer limits each read run to four stripes (512 tokens).
 Explicit pages also obey the 32-packet payload limit across all records. An
 identity run occupies a page by itself and carries no token IDs. Split an identity
-list at the worker's stripe boundaries first, then at the repeat limit. A worker
+list at the stream’s stripe boundaries first, then at the repeat limit. A producer
 owning all 32 stripes publishes eight pages. Every stripe retains the full K traversal.
-Logical quarter (rank XOR phase-local worker index)
+Logical quarter (rank XOR twice the team index)
 owns M/4 rows through all K steps. Even an empty quarter initializes every visited
 operand stage on first use and participates in all readiness and completion events.
 It skips digit transfers and reductions.
 
 ### Window boundaries
 
-Start each window with fold. On a fresh first window skip publication and readout.
-Otherwise all four groups first publish the old FP32 state as one BF16 snapshot.
-Every publisher must see the previous fold complete. No owner can overwrite a source
-before all its helpers capture it. Fold may then proceed independently of remote delivery.
-Concurrent readers may prepare immediately after publication. Sequential workers finish
-fold before consuming readout. Each reader waits for image readiness at the first
-dependent MMA or empty close. No image can be overwritten before the last reader retires.
+For a fresh call start by folding window zero. After folding window w,
+publish the resulting state for readout of w+1 if that window exists.
+Readout of w+1 completes before folding w+1. For a continuation, first
+publish the imported state and read window zero. Export the final state
+directly when requested. There is no final publication without a reader.
+
+All 24 numerical warps rendezvous between phases, even if a group
+has no assigned work. Producers advance their own streams independently.
+A window with readout receives its read instructions and close first.
+Only assigned streams publish fold instructions and a fold close.
 
 Within a phase there is no mathematical total order. The [carry contract](../carry.md)
 governs coverage and rounding. Publish a close for every assigned phase, even if empty.
 No worker may require a future instruction to retire current work. Export only after
-the final fold and any restoration of its unrounded mass.
+the final fold.
 
 ### Distributed image
 
@@ -160,10 +168,14 @@ A group of one uses local shared stores. A larger group uses asynchronous cluste
 stores, including self destinations. The data address and completion barrier belong
 to the same receiver. Each receiver gets exactly 2(S+8) × (32768/S) bytes per version, including
 zero padding. Each of 16 local ranks arrives once. An empty stream observes
-the same version as a busy one. Retire after final hardware completion. Each receiver counts 4W reader ranks and
-arms the next version before returning one reuse credit to each source. A source
-needs the entire group's credits before the next overwrite. Cluster entry publishes
-initialized barriers and cluster exit protects peer memory through the last access.
+the same version as a busy one. After the previous image retires, fold may
+reuse its storage for digit transfers. Before each distributed publication,
+every receiving CTA must retire its local fold transactions and arm the new
+image before granting permission to every sender. This includes the first
+publication of a fresh call. All senders wait for all their receivers.
+Readers acquire the image before the first dependent MMA or at empty close.
+Cluster entry publishes initialized barriers and cluster exit protects peer
+memory through the last access.
 
 ### Batches and lifetimes
 
@@ -176,26 +188,35 @@ Readiness and reuse track visits to the physical stage. Do not derive parity fro
 or instruction number. One producer publishes each delivery. Return one credit
 per reader after its final use of the page. Both phases advance the same
 sequence, including closes. An ID reference is valid only while its slot
-remains acquired. Each rank has a private raw landing. Two fold stages carry separate value and coefficient
-inputs. The last consuming MMA, including mass, precedes release by hardware completion.
-Retire any overlapping use of the previous phase before writing the same physical storage.
-Read batches two consecutive K=16 steps within one resident band, or one step for a
-16-leaf band. The batch has a single ready handoff and a single completion after its
-last MMA. Clear the accumulator only at the start of a stripe. Drain the last batch
-before capturing the stripe. Keep independent read and fold generations across windows.
-Each worker keeps its own tensor input port. Read worker i uses result shard
-i mod min(W,128/S). When two workers share a result they alternate whole stripes.
-The first issue waits for the preceding owner's final capture. All four ranks
-release the result, including ranks with no live tokens. An empty or exhausted
-stream must let its peer finish and return the shard to its initial owner.
-A result can be reused while its previous owner's register reductions finish.
-Where live mass shares tensor storage with a read result, preserve both unrounded partials
-outside the read landing, restoring them before any fold update. The team retires its
-read-side storage together before reusing it for fold, even when a stream is empty.
-For one stripe, a rank whose aligned source panels cover the complete read tile
-transfers them once. Only actual transfers advance the private digit barrier.
-The selected digits and operand completions still advance at each band.
-A rank can reuse its own landing for reduction after taking its last digit inputs.
+remains acquired. Each of the twelve readers returns one arrival, including
+on empty closes. Expansion can release after taking its snapshot. The
+other roles retain a page through their last reference to its token IDs.
+
+Each fold packet uses one value operand and one coefficient panel. The value
+rank publishes the scale separately so the expansion rank can capture it
+before the previous operand is free. The issuer joins the two groups and
+commits once after all value and mass operations for the packet.
+
+Each read team owns one 32-column tensor input and one private result. A batch
+covers the smaller of 64 leaves and the resident band. It issues one, two or
+four dense K=16 steps in order. No batch crosses a band or an image descriptor
+segment. One ready handoff covers all its stores. One completion after the
+last MMA releases the whole input. Clear the accumulator only at the start
+of a stripe. Keep read and fold generations independent across windows.
+
+The digit and expansion ranks use an independent ring per phase and rank.
+Only real transfers advance their cursors. The expander releases a landing
+after capturing its final dependent bytes. Readout retains the aligned
+outside rows in registers until a new transfer replaces them. An input
+completion advances once per committed batch, independently of raw transfers.
+
+A separate result credit advances once per stripe. The issuer commits to it
+after the last batch. All four drain ranks observe that result generation. Each rank
+signals after its final tensor capture, including ranks with no live rows.
+Only the first MMA writing the next result waits for all four signals.
+The mass octets stay outside both result tiles. The digit rank can fill
+available stages without waiting for the result drain. Retiring the current
+result cannot depend on a future page.
 
 ### Tensor steps
 
@@ -261,9 +282,10 @@ and control repeated by those groups. Retaining the worker register allocation a
 avoids making a worker wait for an unrelated group to return registers.
 Blake (2026-12-19), on the partial block going back before its rows are reduced: "release before reduciton ok".
 
-Blake (2026-12-26) asked for seamless window and phase boundaries. Defer each wait
-until the operation that needs its result, such as MMA issue. Keep phases in order
-within a stream so future work cannot block the work it depends on.
+Blake chose worker-wide phase boundaries so both numerical phases can use the
+same physical storage. Publishing between a fold and the following readout
+also makes the image storage available during fold. Independent producers
+can keep preparing work throughout the worker transitions.
 
 Blake (2026-12-15): "per head for simplicity, knowing we may be able to optimize later".
 

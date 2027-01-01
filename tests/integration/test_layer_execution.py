@@ -7,15 +7,10 @@ call against the whole call, over token steps (short first segments among them),
 range of one sequence's heads, stateless and on views of the caller's state, and the refusal of a plan no split can serve
 (docs/specs/interface/op.md section 4.2).
 
-A SEGMENTED CALL AGAINST THE WHOLE CALL IS A CONSISTENCY CHECK, not a measurement of the stored state's error: the two agree
-to `2^-20` of the largest output (fp32 ULPs of a different summation order) plus the store's rounding of each state the
-segmented call stores between its segments and the whole call does not, read through the terms' leaf weights where a
-readout is compared, and each readout's one rounding to bf16 (docs/specs/interface/op.md#bf16-output). The store's
-rounding is the declared store (`tests.oracle.cells.state_quantum`, twice an s24 quantum a store, `entry_rounding`
-read through the terms); its error against the fp64 recurrence is measured by the oracle tier (the prefill op's pair,
-`hardware/kernels/prefill/tests/oracle_pair.py`: the handed-back state under PREFILL_STATE, the chained call's readout
-under PREFILL_READOUT, the worst error a rule allows recorded with `--oracle-margins`). A split sits on a window boundary: a
-boundary inside a window moves its pairs from the intra to the carry, a different arithmetic. """
+Whole-window cuts preserve the intra and carry partition. Check both paths against the same FP64 recurrence,
+then check the tighter difference due to state storage, BF16 publication and output rounding
+(docs/guides/testing.md#segmented-prefill).
+"""
 from __future__ import annotations
 
 import dataclasses
@@ -32,7 +27,8 @@ from fsla.ops.produce import produce_prefill
 from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
 from fsla.state_format import bytes_equal
-from tests.oracle.cells import entry_rounding, prefill_readout_cell, state_quantum
+from tests.integration.segmentation import publication_error
+from tests.oracle.cells import prefill_readout_cell, state_quantum
 from tests.oracle.tolerances import PREFILL_READOUT
 
 pytestmark = [pytest.mark.cuda,
@@ -157,37 +153,71 @@ def test_the_op_matches_the_fp64_oracle_per_slot():
 _SPLITS = [(1,), (3,), (1, 2)]
 
 
+def _windowed_reference(routes, values, window):
+    """Keep the full four-window leaf products out of memory. Only the FP64 recurrence crosses a window."""
+    read, write = routes.dequantized()
+    parts, entry = [], None
+    for start in range(0, routes.tokens, window):
+        span = slice(start, start + window)
+        y, entry = naive_fsla(values[:, span].double(), tuple(r[:, span].double() for r in read),
+                              tuple(w[:, span].double() for w in write), routes.topology, None,
+                              initial_state=entry, output_final_state=True)
+        parts.append(y)
+    return torch.cat(parts, dim=1)
+
+
 @pytest.mark.parametrize("splits", _SPLITS, ids=lambda splits: "-".join(map(str, splits)))
+@torch.no_grad()
 def test_segments_carried_through_a_state_are_the_whole_call(splits):
-    """The window grid is global, so a segment boundary on a window boundary moves no pair: segments through one state are
-    the whole call to fp32 ULPs, the store's rounding of each state handed between them, read by every later segment
-    through its terms' leaf weights (`entry_rounding`), and each readout's one rounding to bf16."""
+    """Observe every affected window's prefix without inserting extra stores into either call."""
     W = window_of()
     routes, values, masks = _bundles(4 * W)
     bounds = [0, *(k * W for k in splits), 4 * W]
-    with torch.no_grad():
-        whole, _ = fsla.prefill(routes, values, masks, fsla.density_of_masks(routes, masks))
-        state = fsla.dense_state(routes.topology, batch=routes.batch, write_heads=routes.write_heads, d_v=values.shape[-1],
-                                 device=routes.device)
-        parts, stored = [], []
-        for start, stop in zip(bounds, bounds[1:]):
-            span = slice(start, stop)
-            cut_routes, cut_values, cut_masks = _cut(routes, span), values[:, span], _cut_masks(masks, span)
-            y, state = fsla.prefill(
-                cut_routes, cut_values, cut_masks, fsla.density_of_masks(cut_routes, cut_masks), state=state
-            )
-            parts.append(y)
-            stored.append(state.materialize())
-    #: each later segment reads every store before it: the stores' roundings add, the state being a sum
-    upstream = torch.cat([torch.zeros_like(parts[0], dtype=torch.float64)] + [
-        sum(entry_rounding(_cut(routes, slice(start, stop)), entry) for entry in stored[:i])
-        for i, (start, stop) in enumerate(zip(bounds[1:], bounds[2:]), start=1)], dim=1)
-    rounding = prefill_readout_cell(routes, values, whole.double(), upstream=upstream).upstream_atol
-    err = (torch.cat(parts, dim=1).double() - whole.double()).abs()
-    #: each readout is rounded once to bf16 (half its unit in the last place, 2^-8 of it), the two calls' apart by both
-    allowed = float(whole.abs().max()) * 2 ** -20 + rounding + 2 ** -7 * whole.double().abs()
+
+    def fresh():
+        return fsla.dense_state(routes.topology, batch=routes.batch, write_heads=routes.write_heads,
+                                d_v=values.shape[-1], device=routes.device)
+
+    def run(start, stop, state):
+        span = slice(start, stop)
+        r, m = _cut(routes, span), _cut_masks(masks, span)
+        return fsla.prefill(r, values[:, span], m, fsla.density_of_masks(r, m), state=state)
+
+    whole, _ = fsla.prefill(routes, values, masks, fsla.density_of_masks(routes, masks))
+    upstream = torch.zeros_like(whole, dtype=torch.float64)
+    state, parts, stores = fresh(), [], []
+    for start, stop in zip(bounds, bounds[1:]):
+        if start:
+            stores.append(state.materialize())
+            for t in range(start, stop, W):
+                span = slice(t, t + W)
+                # Replay prefixes on independent state. Inside a segment the split path also reads a live accumulator.
+                live = run(0, t, fresh())[1].materialize()
+                split = stores[-1] if t == start else run(start, t, state.clone())[1].materialize()
+                _check_prefix_state(live, split, stores[:-1] if t == start else stores)
+                read, _ = _cut(routes, span).dequantized()
+                upstream[:, span] = publication_error(live, split, reloaded=t == start, read=read, output=whole[:, span])
+        y, state = run(start, stop, state)
+        parts.append(y)
+
+    segmented = torch.cat(parts, dim=1)
+    ref = _windowed_reference(routes, values, W)
+    pair = prefill_readout_cell(routes, values, ref, upstream=upstream)
+    # Both oracle checks use the unmodified FP64 rule. Only the pair check includes the publication difference.
+    anchor = dataclasses.replace(pair, upstream_atol=0.0)
+    for label, observed in (("whole", whole), ("segmented", segmented)):
+        assert_slots_close(observed.double(), ref, rule=PREFILL_READOUT, what=label, cell=anchor)
+    err = (segmented.double() - whole.double()).abs()
+    allowed = float(whole.abs().max()) * 2 ** -20 + pair.upstream_atol + 2 ** -7 * whole.double().abs()
     assert bool((err <= allowed).all()), (f"{int((err > allowed).sum())} slots off the whole call; the worst is "
                                           f"{float((err - allowed).max()):.4g} past its allowance")
+
+
+def _check_prefix_state(whole, split, earlier):
+    """Bound the prefix snapshots independently so a bad state cannot justify its own readout."""
+    rounding = store_rounding([*earlier, whole, split])
+    allowed = float(whole.abs().max()) * 2 ** -20 + rounding
+    assert ((split.double() - whole.double()).abs() <= allowed).all(), "segmented prefix state differs from whole"
 
 
 def store_rounding(states) -> torch.Tensor:

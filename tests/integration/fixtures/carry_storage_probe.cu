@@ -7,19 +7,68 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <string_view>
 #include <vector>
 
+#include "common/carry/cluster_policy.cuh"
 #include "common/carry/fold.cuh"
+#include "common/carry/adjoint.cuh"
 #include "carry/blackwell/image.cuh"
 #include "carry/blackwell/read_worker.cuh"
 #include "common/carry/expansion.cuh"
 #include "common/carry/mask_supply.cuh"
+#include "common/carry/reduction.cuh"
 #include "carry/blackwell/schedule.cuh"
 #include "plan/carry_plan.h"
 
 namespace {
 using fsla::plan::CarryBlock;
 using fsla::plan::CarryPlan;
+
+//: Exercise whole-wave rounding, residency fallback and writer boundaries without a GPU.
+constexpr bool cluster_admission() {
+  using fsla::carry::physical_cluster;
+  constexpr auto residency = [](unsigned width) { return width == 16 ? 7 : width == 8 ? 15 : 36; };
+  if (physical_cluster(128, 128, 148, 16, residency) != 4
+      || physical_cluster(512, 128, 148, 16, residency) != 16
+      || physical_cluster(512, 128, 148, 8, residency) != 8
+      || physical_cluster(512, 4, 148, 16, residency) != 4
+      || physical_cluster(512, 128, 148, 1, residency) != 1)
+    return false;
+  constexpr auto eight = [](unsigned width) { return width == 8 ? 1 : 0; };
+  for (int local = 1; local <= 12; ++local) {
+    for (int blocks = (local - 1) * 12 + 1; blocks <= local * 12; ++blocks) {
+      if (blocks % 8) continue;
+      const auto expected = 4 * (blocks / 8) <= 5 * local ? 8u : 1u;
+      if (physical_cluster(blocks, 8, 12, 16, eight) != expected) return false;
+    }
+  }
+  return true;
+}
+
+static_assert(cluster_admission());
+
+//: All three role groups consume each page. Only value and expansion
+//: groups own state. The two scans keep their original launch envelope.
+constexpr bool forward_teams() {
+  using F = CarryBlock::Forward;
+  using S = CarryBlock::Scan;
+  if (F::kWarps * 32 != 896 || F::kWarps * 32 * F::kRegisters != 64512 || S::kWarps * 32 != 640
+      || S::kWarps * 32 * S::kRegisters != 61440)
+    return false;
+  std::array<unsigned, CarryBlock::kReadTeams> members{};
+  unsigned owners = 0;
+  for (unsigned warp = CarryBlock::kSchedulers; warp < F::kWarps; ++warp) {
+    const auto group = (warp - CarryBlock::kSchedulers) / CarryBlock::kStreamWarps;
+    ++members[group % CarryBlock::kReadTeams];
+    owners += warp < F::kDigits;
+  }
+  for (auto n : members)
+    if (n != F::kTeamWarps || n != 12) return false;
+  return owners == CarryBlock::kWorkers && F::kParticipants == 24;
+}
+
+static_assert(forward_teams());
 
 //: An extent followed by another active axis consumes the entire topology
 //: width. Only the final prefix axis can have further boxes above its tile.
@@ -54,7 +103,8 @@ bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned
   for (unsigned list = 0; list < volume / tile; ++list) {
     carry::DigitPrefix<Depth> prefix{};
     unsigned previous = 0;
-    float last = 0;
+    typename carry::ReadBand<Depth>::template Factors<float> last{};
+    carry::ReadBand<Depth> band{};
     for (unsigned start = 0; start < tile; start += span) {
       carry::DigitProjection<Depth, rows> projection{};
       projection.bind(box, span, projection.origin(box, Read ? 0 : start, list), 0);
@@ -66,34 +116,35 @@ bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned
       if constexpr (Read) {
         const auto actual = projection.origin(box, start, list);
         const auto aligned = actual & 0xf0f0f0f0u;
-        if ((actual & 0xf8f8f8f8u) != (entry.x & 0xf8f8f8f8u)
+        const auto period = carry::ReadLanding::period<Depth>(box, tile, std::countr_zero(span));
+        if (!period || carry::ReadLanding::starts(entry.x) != ((start / span) % period == 0)
+            || (actual & 0xf8f8f8f8u) != (entry.x & 0xf8f8f8f8u)
             || carry::ReadLanding::starts(entry.x) != (!start || aligned != previous))
           return false;
         previous = aligned;
-        carry::ReadBand<Depth> band{};
-        const unsigned selectors[] = {entry.y, entry.z, entry.w};
-        for (int i = 0; i < Depth - 1; ++i) {
-          const auto digit = ((actual >> (8 * i)) & 120) + 1;
-          const unsigned lo = digit * 0x01010101u + 0x03020100u;
-          band.other[i] = {{lo, lo + 0x04040404u}, selectors[i]};
+        if (carry::ReadLanding::starts(entry.x)) {
+          for (int i = 0; i < Depth - 1; ++i) {
+            const auto digit = ((actual >> (8 * i)) & 112) + 1;
+            const auto lo = digit * 0x01010101u + 0x03020100u;
+            band.aligned[i] = {lo, lo + 0x04040404u, lo + 0x08080808u, lo + 0x0c0c0c0cu};
+          }
         }
+        band.select_band(entry);
         const unsigned h = std::min<unsigned>(span, side.extent[side.order[0]]);
         if (!start) prefix.bind(projection.source);
         const auto lead = band.lead_mask(projection);
-        const bool split = h == 16 && span >= 32;
-        for (unsigned offset = 0; offset < span; offset += 32) {
+        const auto batch = carry::FoldTiles::read_steps(span) * 16;
+        for (unsigned offset = 0; offset < span; offset += batch) {
           const auto k = start + offset;
-          float high = last;
-          if (!(k & lead)) {
-            const auto pair = band.products(4 * (offset / h), 0.3125f, k, split, prefix);
-            last = pair.low;
-            high = pair.high;
-          }
-          for (unsigned j = 0; j < std::min(span, 32u); j += 16) {
+          if (!(k & lead))
+            last = band.factors(4 * (offset / h), 0.3125f, k, h, batch, batch / h, prefix,
+                                [](float f) { return f; });
+          const float factors[4] = {last.a, last.b, last.c, last.d};
+          for (unsigned j = 0; j < batch; j += 16) {
             const auto x = projection.origin(box, k + j, list);
             float expected = 0.3125f;
             for (int i = 0; i < Depth - 1; ++i) expected *= 1 + ((x >> (8 * i)) & 127);
-            const auto got = j && split ? high : last;
+            const auto got = factors[j / 16];
             if (got != expected) {
               std::fprintf(stderr, "product %d %u %u %u %u %u %x: %g vs %g\n", Depth, Share, tile,
                            span, list, k + j, entry.x, got, expected);
@@ -181,6 +232,13 @@ bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned
               const unsigned tuple = k / h;
               const typename carry::Expansion<Depth, Share>::Outside axis{displacement, src.shift,
                                                                           src.mask};
+              // Reconstruct the per-lane leaf cut independently of the GPU.
+              const unsigned cut = std::max(8u, std::min(32u, span / 2));
+              const unsigned first = k & ~(cut - 1);
+              const unsigned t = (k - first) / h;
+              const unsigned begin = displacement + ((first >> src.shift) & src.mask);
+              const auto pair = axis.pair(begin, h);
+              if (t >= 2 || (begin & ~3u) + ((pair >> (4 * t)) & 15) != local) return false;
               const auto packed = axis.selectors(std::countr_zero(h));
               if (tuple >= 8 || (displacement & ~7u) + ((packed >> (4 * tuple)) & 15) != local)
                 return false;
@@ -220,7 +278,7 @@ bool valid(const CarryPlan& plan, unsigned volume, unsigned fold, unsigned read)
   const auto intervals = (volume + banks * n - 1) / (banks * n);
   const unsigned workers = intervals < 4 ? 2 : 4;
   if (r.volume != volume || r.fold != fold || r.read != read || r.fragment != n || r.banks != banks
-      || r.workers != workers || r.concurrent() != (workers == 2) || r.reader_first() != 4 - workers
+      || r.workers != workers
       || r.end > CarryBlock::kRequiredBytes || !std::has_single_bit(r.split) || r.split > n / 2
       || r.band > read || r.band < 16)
     return false;
@@ -243,18 +301,28 @@ bool valid(const CarryPlan& plan, unsigned volume, unsigned fold, unsigned read)
   const auto panel = n == 128 ? 32 * banks * n : 128 * n;
   if (r.span() != span || fp != r.fold_pitch || rp != r.read_pitch || r.panel_bytes != panel)
     return false;
-  for (unsigned i = 0; i < 4; ++i) {
-    const bool save = Share == 32 && workers == 4 && i == 3;
-    if (r.base(i) != end || r.saves_mass(i) != save) return false;
+  constexpr unsigned budget = 106 * 1024;
+  const unsigned cap = std::min(216u / (16 * workers), budget / (workers * 2 * panel));
+  if (!cap || cap != r.batch()) return false;
+  unsigned digits = CarryBlock::kPrefixBytes;
+  for (unsigned t = 0; t < workers; ++t) {
+    if (r.base(t) != end) return false;
     for (unsigned q = 0; q < 4; ++q) {
-      if (r.landing(i, q, true) != end + q * rp / 4
-          || r.landing(i, q, false) != end + 2 * panel + q * fp / 4)
-        return false;
+      if (r.landing(t, q, false) != digits) return false;
+      digits += 2 * (fp / 4);
     }
-    const unsigned fold_bytes = i < workers ? 2 * panel + fp : 0;
-    const unsigned read_bytes = i >= 4 - workers ? rp : 0;
-    end += std::max(fold_bytes, read_bytes + (save ? 4096u : 0u));
+    end += 2 * cap * panel;
   }
+  if (digits > fsla::carry::blackwell::ReadImage<Share>::kTable || 264 + 16 * workers * cap > 480)
+    return false;
+  unsigned reading = CarryBlock::kOperandBase;
+  for (unsigned t = 0; t < 2; ++t) {
+    for (unsigned q = 0; q < 4; ++q) {
+      if (r.landing(t, q, true) != reading) return false;
+      reading += 2 * (rp / 4);
+    }
+  }
+  end = std::max(end, reading);
   if (banks == 2
       && (8 * pitch(plan.fold, n) > fp / 4
           || !projections<Depth, false, Share, 8>(plan, volume, fold, n)))
@@ -415,7 +483,7 @@ bool boundaries() {
     args.tokens = tokens;
     unsigned total = 0;
     for (unsigned w = 0; w <= args.words(); ++w) {
-      const auto mask = args.valid_bits(w);
+      const auto mask = bw::blackwell::MaskLimit{tokens}.valid_bits(w);
       total += std::popcount(mask);
       if (mask && (w >= args.words() || (mask & (mask + 1)))) return false;
     }
@@ -492,6 +560,38 @@ bool paired_rows() {
         if (visits != 1) return false;
     }
   }
+  return true;
+}
+
+//: A 32-leaf lane holds two 16-byte digit vectors. Recover the physical
+//: line of each from its leaf index, including the local arena displacement.
+template <unsigned Share>
+bool panel_vectors() {
+  using Shape = fsla::plan::CarryShapeLayout<Share>;
+  constexpr unsigned axes = (4u << 8) | 5u;
+  constexpr auto route = fsla::plan::deposit_route<2, Share>(Shape::kVolume, axes, axes);
+  constexpr auto octets = bw::FoldTiles::octets(32, route.split);
+  static_assert(octets == 4);
+  for (unsigned rank = 0; rank < CarryBlock::kMaxCluster; ++rank)
+    for (unsigned origin : {0u, 128u, 1024u, 1536u})
+      for (unsigned team = 0; team < CarryBlock::kReadTeams; ++team)
+        for (unsigned bank = 0; bank < route.banks; ++bank)
+          for (unsigned leaf = 0; leaf < route.fragment; leaf += 32)
+            for (unsigned k = 0; k < 16; ++k) {
+              const auto start = (rank << 24) + origin + CarryBlock::kOperandBase
+                                 + 2 * team * route.panel_bytes + (bank / 2) * route.fragment * 64;
+              bw::Expansion<2, Share> ex{};
+              ex.dst = start + 16 * bw::FoldTiles::line(leaf, k, bank);
+              ex.rotation = bw::FoldTiles::rotation(k, octets);
+              for (unsigned slot = 0; slot < 2; ++slot) {
+                const auto dst = ex.panel_vectors(slot * route.panel_bytes);
+                const auto base = start + slot * route.panel_bytes;
+                const auto lo = base + 16 * bw::FoldTiles::line(leaf, k, bank);
+                const auto hi = base + 16 * bw::FoldTiles::line(leaf + 16, k, bank);
+                const bool upper = k % 4 == 1 || k % 4 == 2;
+                if (dst.first != (upper ? hi : lo) || dst.second != (upper ? lo : hi)) return false;
+              }
+            }
   return true;
 }
 
@@ -676,6 +776,18 @@ bool delivery() {
   bw::PageCursor reader[4]{init, init, init, init};
   for (unsigned t = 0; t < 4; ++t) {
     unsigned first = a + t * sizeof(bw::Page), second = b + t * sizeof(bw::WorkerScratch);
+    //: Compare the packed reader to the producer at shifted arena origins.
+    for (unsigned offset : {0u, 128u, 1024u, 0x1000400u}) {
+      auto reader = bw::blackwell::PagePair::bind(first, second, t / 2);
+      auto writer = bw::PageCursor::bind(offset + first, offset + second);
+      for (unsigned epoch = 0; epoch < 128; ++epoch) {
+        if (reader.address(offset) != writer.base || reader.parity() != writer.visit.parity()
+            || reader.stream() != (t & 2))
+          return false;
+        reader.advance();
+        writer.advance();
+      }
+    }
     auto port = bw::PageCursor::bind(first, second);
     for (unsigned v = 0; v < 128; ++v) {
       const unsigned base = v % 2 ? second : first;
@@ -746,34 +858,38 @@ bool fold_runs() {
 
 template <unsigned Share>
 bool tensor_slots() {
-  using Shape = fsla::plan::CarryShapeLayout<Share>;
   using Tiles = bw::FoldTiles;
+  std::array<bool, Tiles::kColumns> used{};
+  const auto reserve = [&](unsigned begin, unsigned size) {
+    if (begin % 8 || begin + size > used.size()) return false;
+    for (unsigned i = begin; i < begin + size; ++i) {
+      if (used[i]) return false;
+      used[i] = true;
+    }
+    return true;
+  };
   for (unsigned workers : {2u, 4u}) {
-    for (unsigned reading = 0; reading < 16; ++reading) {
-      if (workers == 2 && reading != 12) continue;
-      std::array<bool, Tiles::kColumns> used{};
-      const auto reserve = [&](unsigned begin, unsigned size) {
-        if (begin % 8 || begin + size > used.size()) return false;
-        for (unsigned i = begin; i < begin + size; ++i) {
-          if (used[i]) return false;
-          used[i] = true;
-        }
-        return true;
-      };
+    for (unsigned cap = 1; cap <= 216 / (16 * workers); ++cap) {
+      used.fill(false);
       if (!reserve(0, 264)) return false;
-      unsigned readers[4]{};
-      for (unsigned t = 0; t < 4; ++t) {
-        const bool read = (reading >> t) & 1;
-        const auto input = Tiles::input(t);
-        if (!reserve(input, read ? 16 : 8) || (!read && !reserve(input + 8, 8))) return false;
-        if (!(read && Share == 32 && workers == 4 && t == 3) && !reserve(Tiles::mass_column(t), 8))
-          return false;
-        if (!read) continue;
-        const auto i = fsla::resource::shard_index(t - (4 - workers), Shape::kPartialSlots);
-        if (!readers[i]++ && !reserve(Tiles::partial_column(i, Share), Share + 8)) return false;
-        if (readers[i] > 1 && (workers != 4 || Share != 64 || t != i + 2)) return false;
+      for (unsigned t = 0; t < 4; ++t)
+        if (!reserve(Tiles::mass_column(t), 8)) return false;
+      for (unsigned t = 0; t < workers; ++t) {
+        const auto start = Tiles::input(t * cap);
+        for (unsigned i = 0; i < 2 * cap; ++i)
+          if (!reserve(start + 8 * i, 8)) return false;
       }
     }
+  }
+  used.fill(false);
+  if (!reserve(0, 264)) return false;
+  for (unsigned group = 0; group < 4; ++group)
+    if (!reserve(Tiles::mass_column(group), 8)) return false;
+  for (unsigned team = 0; team < 2; ++team) {
+    if (Tiles::read_input(team) != 264 + 32 * team
+        || !reserve(Tiles::read_input(team), Tiles::kReadColumns))
+      return false;
+    if (!reserve(Tiles::partial_column(team, Share), Share + 8)) return false;
   }
   return true;
 }
@@ -833,10 +949,13 @@ bool read_image() {
   using Image = bw::blackwell::ReadImage<Share>;
   for (unsigned tile = 16; tile <= Shape::kVolume; tile *= 2) {
     const auto span = std::min(tile, Shape::kSegment);
-    for (unsigned step = 16; step <= std::min(32u, tile); step *= 2) {
+    for (unsigned band = 16; band <= std::min(128u, tile); band *= 2) {
+      const auto step = 16 * bw::FoldTiles::read_steps(band);
+      if (step != std::min(64u, band) || step / 2 > bw::FoldTiles::kReadColumns) return false;
       for (unsigned base = 0; base < Shape::kVolume; base += tile) {
         auto cursor = Image::seed(base / span, span);
         for (unsigned k = 0; k < tile; k += step) {
+          if (k / band != (k + step - 1) / band) return false;
           for (unsigned half = 0; half < step; half += 16) {
             const auto at = base + k + half;
             const auto expected = Image::seed(at / span, span) + lines * (at % span);
@@ -952,22 +1071,20 @@ bool read_chunks() {
 
 //: Each stream owns only its assigned phases, including empty closes.
 bool phases() {
-  for (unsigned workers : {2u, 4u})
-    for (unsigned fresh : {0u, 1u}) {
-      unsigned seen[12][4]{};
+  for (unsigned folders : {2u, 4u})
+    for (unsigned fresh : {0u, 1u})
       for (unsigned t = 0; t < 4; ++t) {
-        auto stream = bw::PhaseStream::of(t, workers, fresh);
-        if (stream.local >= workers) return false;
-        for (unsigned p = stream.first; p < 12; p = stream.next(p, fresh)) {
-          if ((p % 2 && (t < 4 - workers || p / 2 < fresh)) || (!(p % 2) && t >= workers))
-            return false;
-          if (++seen[p][stream.local] != 1) return false;
+        const bw::WindowPhases stream{t, folders, fresh};
+        const unsigned step = stream.folds() ? 1 : 2;
+        std::vector<unsigned> produced, consumed;
+        for (unsigned i = step * fresh; i < 34; i += step) produced.push_back(i ^ 1);
+        for (unsigned w = 0; w < 17; ++w) {
+          if (stream.reads(w)) consumed.push_back(2 * w + 1);
+          if (stream.folds()) consumed.push_back(2 * w);
         }
+        if (produced != consumed || consumed.size() != (t < folders ? 34u : 17u) - fresh)
+          return false;
       }
-      for (unsigned p = 0; p < 12; ++p)
-        for (unsigned i = 0; i < workers; ++i)
-          if (seen[p][i] != unsigned(!fresh || p != 1)) return false;
-    }
   return true;
 }
 
@@ -1037,7 +1154,7 @@ bool partitions(unsigned group, unsigned f, unsigned r, std::array<unsigned, D> 
 template <unsigned Share>
 bool distributed_boxes() {
   constexpr unsigned volume = fsla::plan::CarryShapeLayout<Share>::kVolume;
-  for (unsigned group : {2u, 4u})
+  for (unsigned group = 2; group <= CarryBlock::kMaxCluster; group *= 2)
     for (unsigned f = 16; f <= 128; f *= 2) {
       const unsigned r = group * volume / f;
       if (r < 16 || r > 256) continue;
@@ -1164,7 +1281,7 @@ bool tensor_maps() {
 }
 
 //: Each live channel of each rank-local token receives exactly one vector component.
-bool read_prefixes() {
+bool scan_prefixes() {
   for (unsigned n = 0; n <= 32; ++n)
     for (unsigned share : {32u, 64u})
       for (unsigned width = 8; width <= 128; width += 8) {
@@ -1196,7 +1313,7 @@ bool read_prefixes() {
   return true;
 }
 
-bool read_rows() {
+bool scan_rows() {
   for (unsigned n = 1; n <= 128; ++n)
     for (unsigned team = 0; team < 4; ++team) {
       std::array<unsigned, 128> seen{};
@@ -1214,6 +1331,61 @@ bool read_rows() {
             const auto vec = bw::ChannelDrain::vector(src, lane % 2);
             if (vec != 32 * turn + (lane ^ ((lane >> 3) & 1))) return false;
             if (src < rows.count && !(lane & 1)) ++seen[32 * q + src];
+          }
+        }
+      for (unsigned i = 0; i < 128; ++i)
+        if (seen[i] != (i < n)) return false;
+    }
+  return true;
+}
+
+//: Each live channel of each rank-local token receives exactly one vector component.
+bool read_prefixes() {
+  using Drain = bw::blackwell::ReadDrain;
+  for (unsigned n = 0; n <= 32; ++n)
+    for (unsigned share : {32u, 64u})
+      for (unsigned width = 8; width <= 192; width += 8) {
+        std::array<unsigned, 32 * 192> hits{};
+        std::array<unsigned, 32> mass{};
+        for (unsigned first = 0; first < width; first += share)
+          for (unsigned h = 0; h < (n + 15) / 16; ++h)
+            for (unsigned lane = 0; lane < 32; ++lane) {
+              const auto row = Drain::token(h, lane);
+              if (row != 16*h + lane%16) return false;
+              if (row<n && !first && lane < 16) ++mass[row];
+              const auto groups = row < n ? Drain::vectors(first, width, share) : 0;
+              if (groups > share / 8) return false;
+              for (unsigned g = 0; g < groups; ++g) {
+                const auto channel = first + Drain::column(g, lane);
+                if (row >= n || channel != first + 8 * g + 4 * (lane / 16) || channel + 4 > width)
+                  return false;
+                for (unsigned c = 0; c < 4; ++c) ++hits[row * width + channel + c];
+              }
+            }
+        for(unsigned i=0;i<32;++i) {
+          if(mass[i]!=(i<n))return false;
+          for(unsigned c=0;c<width;++c)if(hits[i*width+c]!=(i<n))return false;
+        }
+      }
+  return true;
+}
+
+bool read_rows() {
+  for (unsigned n = 1; n <= 128; ++n)
+    for (unsigned team = 0; team < 2; ++team) {
+      std::array<unsigned, 128> seen{};
+      for (unsigned rank = 0; rank < 4; ++rank)
+        for (unsigned lane = 0; lane < 32; ++lane) {
+          const unsigned q = rank ^ (2 * team);
+          const unsigned i = 32 * q + lane;
+          const unsigned lo = 3 * (i & ~1u);
+          const auto rows = bw::ReadRows::of(8, n, q, lane, lo | ((lo + 3) << 16));
+          if ((lane < rows.count) != (i < n) || rows.id != 3 * i || rows.implicit) return false;
+          const auto dense = bw::ReadRows::of(32 + 248, 128, q, lane, 0);
+          if (!dense.implicit || dense.count != 32 || dense.id != 3968 + i) return false;
+          for (unsigned turn = 0; turn < 2; ++turn) {
+            const auto src = bw::blackwell::ReadDrain::token(turn,lane);
+            if (src < rows.count && lane<16) ++seen[32*q+src];
           }
         }
       for (unsigned i = 0; i < 128; ++i)
@@ -1266,9 +1438,82 @@ bool schedule() {
   }
   return true;
 }
+bool scan_geometry() {
+  using namespace fsla::carry;
+  for (unsigned lines = 1; lines <= 16; lines *= 2)
+    for (unsigned h = 1; h <= 16; h *= 2) {
+      if (lines * h * 16 > CarryBlock::kVolume) continue;
+      const Rectangle rect{lines, h};
+      for (unsigned x = 0; x < CarryBlock::kVolume; ++x) {
+        const auto y = rect.place(x);
+        const auto first = rect.origin(y / (16 * h));
+        const auto back = first + (y / 16 % h) * 16 * lines + y % 16;
+        if (y >= CarryBlock::kVolume || back != x) return false;
+      }
+    }
+  for (unsigned windows = 1; windows <= 17; ++windows)
+    for (bool boundary : {false, true})
+      for (unsigned workers : {2u, 4u})
+        for (unsigned team = 0; team < 4; ++team) {
+          const ScanClock clock{windows, boundary};
+          const auto stream = PhaseStream::of(team, workers, !boundary);
+          std::vector<unsigned> phases;
+          for (auto p = stream.first; p < 2 * windows; p = stream.next(p, !boundary))
+            if (clock.active(p)) phases.push_back(p);
+          std::vector<unsigned> consumed;
+          for (unsigned w = 0; w < windows; ++w) {
+            if (team < workers && (boundary || w + 1 < windows)) consumed.push_back(2 * w);
+            if (team >= 4 - workers && (boundary || w)) consumed.push_back(2 * w + 1);
+          }
+          if (phases != consumed) return false;
+        }
+  return true;
+}
+bool signed_rows() {
+  using namespace fsla::carry;
+  using namespace fsla::carry::pullback;
+  for (unsigned banks : {2u, 4u}) {
+    for (unsigned n = 16; n <= 256 / banks; n *= 2) {
+      for (unsigned v = n; v <= banks * 256; v *= 2) {
+        std::vector<unsigned> covered(2 * v);
+        for (unsigned d = 0; d * n * banks < v; ++d)
+          for (unsigned q = 0; q < 4; ++q)
+            for (unsigned lane = 0; lane < 32; ++lane)
+              for (unsigned b = 0; b < banks; ++b)
+                for (unsigned half = 0; half < 2; ++half) {
+                  const auto cell = SignedCell::at(n, banks, d, q, lane, b, half, v);
+                  if (!cell.live) continue;
+                  if (cell.leaf >= v || cell.leaf / n != d * banks + b) return false;
+                  const auto l = cell.leaf % n;
+                  const auto row = n <= 32 ? b / 2 * 2 * n + 16 * (l / 8) + 8 * half + l % 8
+                                           : b / 2 * n + l;
+                  const auto physical = n == 16 ? 32 * (row / 16) + row % 16 : row;
+                  if (physical != 32 * q + lane) return false;
+                  ++covered[2 * cell.leaf + half];
+                }
+        if (std::count(covered.begin(), covered.end(), 1u) != 2 * v) return false;
+      }
+    }
+    for (unsigned b = 0; b < banks; ++b)
+      for (unsigned k = 0; k < 16; ++k) {
+        const auto row = FoldTiles::line(0, k, b) % 16;
+        if (SignedSelector::parity(row) != b % 2 ||
+            2 * SignedSelector::pair(row) != (FoldPacket::position(k) & ~1u)) return false;
+      }
+  }
+
+  for (unsigned g = 0; g < 16; ++g) {
+    const FoldRun fold{15, 0, 256, 0x10001000, 0x10001000, g};
+    const auto decoded = FoldRun::decode(fold.encode(31));
+    if (decoded.term != g || decoded.rounds != 256 || decoded.destination != 15) return false;
+  }
+  return true;
+}
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "adjoint") return signed_rows() ? 0 : 19;
+  if (argc == 2 && std::string_view(argv[1]) == "scan") return scan_geometry() ? 0 : 18;
   if (!product_order() || !prefix_lifetime()) return 17;
   if (!run_pages<128>() || !run_pages<128, 1>() || !run_pages<128, 3>() || !run_pages<128, 8>()
       || !phases())
@@ -1280,13 +1525,14 @@ int main() {
   if (!read_coefficients()) return 9;
   if (!tensor_maps()) return 10;
   if (!fold_lanes()) return 11;
-  if (!read_rows() || !read_prefixes()) return 7;
+  if (!read_rows() || !read_prefixes() || !scan_rows() || !scan_prefixes()) return 7;
   if (!mass_layout<32>() || !mass_layout<64>() || !tensor_slots<32>() || !tensor_slots<64>())
     return 6;
   if (!widths()) return 1;
   if (!schedule()) return 2;
   if (!origins() || !common_columns()) return 3;
   if (!boundaries<128>()) return 4;
+  if (!panel_vectors<32>() || !panel_vectors<64>()) return 5;
   if (!paired_rows() || !panel_coverage() || !fold_runs() || !publication<32>()
       || !publication<64>() || !delivery())
     return 5;

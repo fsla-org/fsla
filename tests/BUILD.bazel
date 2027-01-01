@@ -162,6 +162,23 @@ cc_binary(
     ],
 )
 
+#: Host allocation checks share the planner's record definitions.
+cuda_unit(
+    name = "carry_backward_plan_unit",
+    srcs = ["//tests/integration/fixtures:carry_backward_plan_probe.cu"],
+    archs = _PROBE_ARCHS,
+    copts = _PROBE_COPTS + ["-std=c++20"],
+    deps = ["//csrc/fsla:headers"],
+)
+
+cc_binary(
+    name = "carry_backward_plan_probe",
+    deps = [
+        ":carry_backward_plan_unit",
+        "@cuda_tools//:cuda_runtime_static",
+    ],
+)
+
 #: Host layout and probability checks for the planning launch.
 cuda_unit(
     name = "carry_probabilities_unit",
