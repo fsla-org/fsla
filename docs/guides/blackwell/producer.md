@@ -617,3 +617,14 @@ disjoint partials without loading prior destination values. The
 caller stream orders the finish after all projection CTAs. Each finish
 thread loads the partials for one element, adds them in slice order
 and stores once. The partial planes can be reused after that finish.
+
+The private projection comparison can prepare a common BF16 value panel
+before launching the two projections. It rounds the existing FP32 values
+once to the same BF16 representation as the converters and zeroes the
+padding at the end of each row. dX uses a K-major shared tile and dW
+uses two MN-major slabs from that same panel. For split weight tiles,
+the value map starts at the panel-local slice origin. The hidden state
+map still uses the absolute physical token tile. In the packed arms,
+the copy barrier publishes both operands. The issue warp needs no
+converter publication or startup handoff. The timed comparison
+includes conversion, both projections and the ordered finish.

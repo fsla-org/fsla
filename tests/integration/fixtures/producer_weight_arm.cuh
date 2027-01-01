@@ -10,9 +10,9 @@ namespace fsla::produce_prefill_backward::blackwell {
 template <int Cc, int Width>
 using WeightProgram = ProjectionTile<arch::BuildTag<arch::Build{Cc}>, Width>;
 
-template <int Cc, int Words, int Width>
+template <int Cc, int Words, int Width, int Packed>
 __global__ __launch_bounds__((WeightProgram<Cc, Width>::kThreads), 2) void weight_kernel(const __grid_constant__ Weight a) {
-  WeightProgram<Cc, Width>::template run<Words>(a);
+  WeightProgram<Cc, Width>::template run<Words, (Packed != 0)>(a);
 }
 
 template <unsigned Threads>
@@ -34,10 +34,10 @@ __global__ __launch_bounds__(Threads) void weight_finish(float* out, const float
   out[at] = sum;
 }
 
-template <int Words, int Width>
+template <int Words, int Width, int Packed>
 cudaError_t launch_weight(const Weight& args, unsigned blocks, cudaStream_t stream) {
   using Program = WeightProgram<arch::kArch, Width>;
-  constexpr auto kernel = weight_kernel<arch::kArch, Words, Width>;
+  constexpr auto kernel = weight_kernel<arch::kArch, Words, Width, Packed>;
   constexpr auto bytes = Program::Tiles::kBytes;
   const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                            static_cast<int>(bytes));
@@ -62,6 +62,6 @@ cudaError_t launch_weight(const Weight& args, unsigned blocks, cudaStream_t stre
 
 }  // namespace fsla::produce_prefill_backward::blackwell
 
-#define FSLA_WEIGHT_ARM_DEFINE(Index, Words, Width) \
-  template cudaError_t fsla::produce_prefill_backward::blackwell::launch_weight<Words, Width>( \
+#define FSLA_WEIGHT_ARM_DEFINE(Index, Words, Width, Packed) \
+  template cudaError_t fsla::produce_prefill_backward::blackwell::launch_weight<Words, Width, Packed>( \
       const fsla::produce_prefill_backward::blackwell::Weight&, unsigned, cudaStream_t);

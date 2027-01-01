@@ -4,8 +4,9 @@
 import pytest
 import torch
 
+from csrc.fsla.src.produce_prefill_backward.tests.hidden_subject import projection as hidden_projection
 from csrc.fsla.src.produce_prefill_backward.tests.test_weight import cases, operands, reference
-from csrc.fsla.src.produce_prefill_backward.tests.weight_subject import projection
+from csrc.fsla.src.produce_prefill_backward.tests.weight_subject import projection, value_panel
 
 pytestmark = pytest.mark.cuda
 
@@ -93,3 +94,28 @@ def test_split_rounding_at_stored_operands():
     original = prior.cpu().double() + stored_dv.T @ hidden_input
     conversion = (stored_dv - rounded_dv).abs().T @ hidden_input.abs()
     assert torch.all((result.cpu().double() - original).abs() <= error + conversion)
+
+
+@pytest.mark.parametrize("case", [cases()[0], cases()[1], cases()[5]])
+def test_shared_value_panel(case):
+    batch, length, routed, _, hidden, _ = case
+    x, z, dv, wr, wv = (t.cuda() for t in operands(case))
+    wr, wv = wr.bfloat16(), wv.bfloat16()
+    dx = torch.zeros((batch, length, hidden), device="cuda")
+    dr = torch.zeros_like(wr, dtype=torch.float32)
+    dw = torch.zeros_like(wv, dtype=torch.float32)
+    packed, pack = value_panel(dv)
+    expected = dx.clone(), dr.clone(), dw.clone()
+    for panel, targets in ((None, expected), (packed, (dx, dr, dw))):
+        target_x, target_r, target_v = targets
+        change_x = hidden_projection(z, dv, wr, wv, target_x, 3, packed=panel)
+        change_w = projection(x[:, :length], z, dv, target_r, target_v, 128, 3, routed,
+                              slices=3, allowance=2 * target_v.numel() * 4, packed=panel)
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            if panel is not None:
+                pack()
+            change_x()
+            change_w()
+        graph.replay()
+    assert all(torch.equal(a, b) for a, b in zip((dx, dr, dw), expected, strict=True))

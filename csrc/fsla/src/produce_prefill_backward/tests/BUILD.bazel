@@ -104,6 +104,22 @@ device_session(
     split_store = True,
 )
 
+[timing_entry(
+    name = "bias_" + cell,
+    bundle = ":activation_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.activation_subject:timed",
+    params = json.encode({"arm": "producer_bias", "bias_only": True}),
+    tags = ["manual"],
+) for cell in BACKWARD_CLIMB]
+
+device_session(
+    name = "time_bias",
+    members = {cell: ":bias_" + cell for cell in BACKWARD_CLIMB},
+    needs = TIME_NEEDS,
+    split_store = True,
+)
+
 device_sanitize(
     name = "sanitize_activation",
     tests = [
@@ -198,6 +214,7 @@ device_test(
         "//measure/cells:layer",
         "@warpline//:facts_files",
         ":weight_subject.py",
+        ":hidden_subject.py",
         "//tests:pullback_probe.so",
         "//:pyproject.toml",
         "//fsla/operands:masks",
@@ -215,6 +232,7 @@ timing_bundle(
     binds = ["fsla", "fsla_cu13._C"],
     data = [
         ":weight_subject.py",
+        ":hidden_subject.py",
         ":activation_subject.py",
         "//:library",
         "//measure:bundle_code",
@@ -256,6 +274,22 @@ device_session(
     split_store = True,
 )
 
+[timing_entry(
+    name = "projections_%d_" % packed + cell,
+    bundle = ":weight_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.weight_subject:timed",
+    params = json.encode({"both": True, "packed": packed, "slices": 8 if cell == BACKWARD_TIMING[-1] else 4}),
+    tags = ["manual"],
+) for packed in [0, 1] for cell in _WEIGHT_CELLS]
+
+[device_session(
+    name = "time_projections_%d" % packed,
+    members = {cell: ":projections_%d_" % packed + cell for cell in _WEIGHT_CELLS},
+    needs = TIME_NEEDS,
+    split_store = True,
+) for packed in [0, 1]]
+
 device_sanitize(
     name = "sanitize_weight",
     tests = [
@@ -265,6 +299,8 @@ device_sanitize(
         "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[2-128-case1]",
         "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[3-128-case6]",
         "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_value_split[3-128-4]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_shared_value_panel[case0]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_shared_value_panel[case1]",
     ],
     needs = DEVICE_NEEDS,
     memory_gb = SANITIZE_MEMORY_GB,

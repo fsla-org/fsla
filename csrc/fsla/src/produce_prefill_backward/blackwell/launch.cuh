@@ -41,7 +41,7 @@ struct Activation {
 };
 
 struct Hidden {
-  CUtensorMap z, route, value;
+  CUtensorMap z, route, value, packed_values;
   const float* dv;
   float* dx;
   std::int64_t batch_stride;
@@ -52,7 +52,7 @@ struct Hidden {
 struct Weight {
   //: FIXED by the maximum number of independent partial loads in the finish.
   static constexpr unsigned kMaxSlices = 8;
-  CUtensorMap z, x;
+  CUtensorMap z, x, packed_values;
   const float* dv;
   float *route, *value, *partials;
   RowDivisor columns, sequence_tiles, value_tiles;

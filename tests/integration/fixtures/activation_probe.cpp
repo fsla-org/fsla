@@ -19,10 +19,10 @@ namespace fsla::produce_prefill_backward::blackwell {
 template <int Width>
 cudaError_t launch_activation(const Activation& args, cudaStream_t stream);
 
-template <int Words, int Width>
+template <int Words, int Width, int Packed>
 cudaError_t launch_weight(const Weight& args, unsigned blocks, cudaStream_t stream);
 
-template <int Words>
+template <int Words, int Packed>
 cudaError_t launch_hidden(const Hidden& args, unsigned blocks, cudaStream_t stream);
 
 template <int Threads>
@@ -51,9 +51,9 @@ extern "C" const char* pullback(const int* shape, const int* widths, const int* 
                                 float* db, float* dg, std::uint16_t* trace, cudaStream_t stream) {
   static thread_local std::string error;
   try {
-    const auto [batch, heads, tokens, logical, levels, terms, routed, gain_count, max_count, edges] =
-        std::array<int, 10>{shape[0], shape[1], shape[2], shape[3], shape[4],
-                            shape[5], shape[6], shape[7], shape[8], shape[9]};
+    const auto [batch, heads, tokens, logical, levels, terms, routed, gain_count, max_count, edges, bias_only] =
+        std::array<int, 11>{shape[0], shape[1], shape[2], shape[3], shape[4],
+                            shape[5], shape[6], shape[7], shape[8], shape[9], shape[10]};
     const auto layout = PanelLayout::of(batch, tokens, heads, routed, gain_count, edges);
     const auto plan = layout.recover(payload);
     if (!plan || !payload || !scratch || reinterpret_cast<std::uintptr_t>(scratch) % layout.alignment())
@@ -88,6 +88,7 @@ extern "C" const char* pullback(const int* shape, const int* widths, const int* 
       program.panel(layout, span, plan->capacity(), heads, tokens, logical, terms, routed,
                     gain_count, slots, gains, scratch, db, dg,
                     [&](int width, const bw::Activation& args) {
+                      if (bias_only) return;
                       fsla::arm_switch<ActivationSet>({width}, [&](auto arm) {
                         check(bw::launch_activation<decltype(arm)::values[0]>(args, stream));
                       });
@@ -112,7 +113,7 @@ extern "C" const char* pullback(const int* shape, const int* widths, const int* 
 //: the value and output origins remain at the segment's first batch.
 extern "C" const char* hidden_pullback(const int* shape, std::int64_t stride, void* z,
                                        void* wr, void* wv, const float* dv, float* dx,
-                                       cudaStream_t stream) {
+                                       const void* packed, cudaStream_t stream) {
   static thread_local std::string error;
   try {
     using Layout = fsla::plan::ProduceLayout;
@@ -137,6 +138,12 @@ extern "C" const char* hidden_pullback(const int* shape, std::int64_t stride, vo
     map(args.z, z, pitch, rows, Layout::kBlockTokens);
     map(args.route, wr, hidden, routed, Layout::kStageK);
     map(args.value, wv, hidden, values, Layout::kStageK);
+    if (packed) {
+      const auto pack_pitch = Layout::rounded(values, Layout::kStepK);
+      fsla::encode_map_3d(&args.packed_values, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2,
+                          const_cast<void*>(packed), pack_pitch, rows, 1,
+                          Layout::kStageK, Layout::kBlockTokens, CU_TENSOR_MAP_SWIZZLE_128B);
+    }
     args.dv = dv;
     args.dx = dx;
     args.batch_stride = stride;
@@ -153,8 +160,8 @@ extern "C" const char* hidden_pullback(const int* shape, std::int64_t stride, vo
     if (blocks > INT32_MAX) return "hidden grid too large";
     const bool vector = values % 4 == 0 && stride % 4 == 0 &&
         (reinterpret_cast<std::uintptr_t>(dv) | reinterpret_cast<std::uintptr_t>(dx)) % 16 == 0;
-    fsla::arm_switch<HiddenSet>({vector ? 4 : 1}, [&](auto arm) {
-      check(bw::launch_hidden<decltype(arm)::values[0]>(args, static_cast<unsigned>(blocks), stream));
+    fsla::arm_switch<HiddenSet>({vector ? 4 : 1, packed ? 1 : 0}, [&](auto arm) {
+      check(bw::launch_hidden<decltype(arm)::values[0], decltype(arm)::values[1]>(args, static_cast<unsigned>(blocks), stream));
     });
     return nullptr;
   } catch (const std::exception& e) {
@@ -167,7 +174,7 @@ extern "C" const char* hidden_pullback(const int* shape, std::int64_t stride, vo
 extern "C" const char* weight_pullback(const int* shape, std::int64_t stride, void* z,
                                        void* x, const float* dv, float* dr, float* dw, float* partials,
                                        std::int64_t allowance, unsigned wanted,
-                                       cudaStream_t stream) {
+                                       const void* packed, cudaStream_t stream) {
   static thread_local std::string error;
   try {
     using Layout = fsla::plan::ProduceLayout;
@@ -197,6 +204,12 @@ extern "C" const char* weight_pullback(const int* shape, std::int64_t stride, vo
     args.values = values;
     args.route = dr;
     args.value = dw;
+    if (packed && dw) {
+      const auto pack_pitch = Layout::rounded(values, Layout::kStepK);
+      fsla::encode_map_3d(&args.packed_values, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2,
+                          const_cast<void*>(packed), pack_pitch, tiles * Layout::kRowTokens, 1,
+                          Layout::kStageK, Layout::kStageK, CU_TENSOR_MAP_SWIZZLE_128B);
+    }
     args.dv = dv;
     args.sequence_tiles = fsla::RowDivisor::of(tokens / Layout::kRowTokens);
     args.columns = fsla::RowDivisor::of(1 + (hidden - 1) / width);
@@ -215,8 +228,8 @@ extern "C" const char* weight_pullback(const int* shape, std::int64_t stride, vo
     const bool vector = (!dw || values % 4 == 0) &&
         (reinterpret_cast<std::uintptr_t>(dv) | reinterpret_cast<std::uintptr_t>(dr)
          | reinterpret_cast<std::uintptr_t>(dw)) % 16 == 0;
-    fsla::arm_switch<WeightSet>({vector ? 4 : 1, width}, [&](auto arm) {
-      check(bw::launch_weight<decltype(arm)::values[0], decltype(arm)::values[1]>(
+    fsla::arm_switch<WeightSet>({vector ? 4 : 1, width, packed ? 1 : 0}, [&](auto arm) {
+      check(bw::launch_weight<decltype(arm)::values[0], decltype(arm)::values[1], decltype(arm)::values[2]>(
           args, static_cast<unsigned>(blocks), stream));
     });
     return nullptr;

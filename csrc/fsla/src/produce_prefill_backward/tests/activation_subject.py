@@ -17,12 +17,12 @@ def image_launch():
     return run
 
 
-def bind(run, routing, made, gradients, logical, edges, capacity, *, verify=True):
+def bind(run, routing, made, gradients, logical, edges, capacity, *, verify=True, bias_only=False):
     layout = routing.layout()
     widths, codes, slots = _routing(layout)
     b, h, t = made.routes.batch, made.routes.write_heads, made.routes.tokens
     r, j = layout.packed_router_width, layout.gain_columns
-    shape = (b, h, t, logical, len(widths), layout.read_terms, r, j, made.maxima.shape[2], edges)
+    shape = (b, h, t, logical, len(widths), layout.read_terms, r, j, made.maxima.shape[2], edges, 0)
     pitch = -(-(h * (r + j)) // 16) * 16 if edges & 3 else 0
     bias = (r if edges & 4 else 0) + (j if edges & 8 else 0)
     size = capacity * (2 * 64 * pitch + 4 * h * bias)
@@ -60,6 +60,12 @@ def bind(run, routing, made, gradients, logical, edges, capacity, *, verify=True
         if error:
             raise RuntimeError(error.decode())
 
+    if bias_only:
+        if verify or capacity != b * t // 64 or (db is None and dg is None):
+            raise ValueError("bias-only timing requires one prepared panel")
+        call()
+        args[0][-1] = 1
+
     return call, scratch, trace, db, dg, cotangents
 
 
@@ -76,7 +82,8 @@ def timed(cell, params):
     gradients = [v for pair in zip(inputs["write"], inputs["read"], strict=True) for v in pair]
     capacity = entry.made.routes.batch * entry.made.routes.tokens // 64
     call, scratch, _, db, dg, _ = bind(image_launch(), inputs["routing"], entry.made, gradients,
-                                        entry.tokens, 15, capacity, verify=False)
+                                        entry.tokens, 15, capacity, verify=False,
+                                        bias_only=params.get("bias_only", False))
 
     def reset():
         db.zero_()

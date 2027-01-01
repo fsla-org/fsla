@@ -68,7 +68,7 @@ struct ProjectionTile {
   }
 
   //: @region supply
-  template <bool Route>
+  template <bool Route, bool Packed = false>
   __device__ __forceinline__ void supply(const Hidden& a, Edges& e, resource::Visit<kDepth>& cursor,
                                          bool leader) const {
     const auto* weights = Route ? &a.route : &a.value;
@@ -79,8 +79,10 @@ struct ProjectionTile {
       const auto address = base + cursor.stage() * kPair;
       const auto ready = ops::smem_addr(&slot.ready);
       slot.reserve(cursor.parity());
-      ops::mbar_expect_bytes_if(ready, ops::ByteCount{Route ? kPair : kOperand}, leader);
+      ops::mbar_expect_bytes_if(ready, ops::ByteCount{Route || Packed ? kPair : kOperand}, leader);
       if constexpr (Route) ops::stage_box_3d_if(address, &a.z, j * kK, row, 0, ready, leader);
+      if constexpr (!Route && Packed)
+        ops::stage_box_3d_if(address, &a.packed_values, j * kK, row, 0, ready, leader);
       static_for<kColumns / kK>([&](auto i) {
         ops::stage_box_3d_if(address + kOperand + i * kK * kLine, weights, column + i * kK, j * kK,
                              0, ready, leader);
@@ -90,6 +92,7 @@ struct ProjectionTile {
   }
 
   //: @region weight_supply
+  template <bool Packed>
   __device__ __forceinline__ void supply(const Weight& a, Edges& e, bool route, bool leader,
                                          unsigned offset, unsigned count) const {
     resource::Visit<kDepth> cursor;
@@ -102,10 +105,19 @@ struct ProjectionTile {
       const auto address = base + cursor.stage() * kPair;
       const auto ready = ops::smem_addr(&slot.ready);
       slot.reserve(cursor.parity());
-      ops::mbar_expect_bytes_if(ready, ops::ByteCount{route ? kPair : kPair - kOperand}, leader);
+      ops::mbar_expect_bytes_if(ready, ops::ByteCount{route || Packed ? kPair : kPair - kOperand},
+                                leader);
       static_for<kRows / kK>([&](auto i) {
-        ops::stage_box_3d_if(address + i * kK * kLine, &a.z, row + i * kK, j * kK, 0, ready,
-                             leader && route);
+        const auto* map = &a.z;
+        unsigned local = j;
+        if constexpr (Packed) {
+          if (!route) {
+            map = &a.packed_values;
+            local += offset;
+          }
+        }
+        ops::stage_box_3d_if(address + i * kK * kLine, map, row + i * kK, local * kK, 0, ready,
+                             leader && (route || Packed));
       });
       static_for<kColumns / kK>([&](auto i) {
         ops::stage_box_3d_if(address + kOperand + i * kK * kLine, &a.x, column + i * kK, token,
@@ -116,7 +128,7 @@ struct ProjectionTile {
   }
 
   //: @region issue
-  template <bool Route, bool Parameter = false>
+  template <bool Route, bool Parameter = false, bool Packed = false>
   __device__ __forceinline__ void issue(unsigned count, Edges& e, resource::Visit<kDepth>& cursor,
                                         bool leader, ops::TensorAddress result) const {
     constexpr auto instruction = Parameter ? ops::TensorInstruction::bf16_mn<kColumns>(kRows)
@@ -128,7 +140,7 @@ struct ProjectionTile {
       auto& slot = e.copy[cursor.stage()];
       const unsigned start = ops::MatrixDescriptor::local_line(base + cursor.stage() * kPair);
       slot.acquire(cursor.parity());
-      if constexpr (!Route) {
+      if constexpr (!Route && !Packed) {
         ops::mbar_wait_suspended(ops::smem_addr(&e.converted[values.stage()]), values.parity());
         values.advance();
       }
@@ -307,7 +319,7 @@ struct ProjectionTile {
   }
 
   //: @region entry
-  template <int Words, class Input>
+  template <int Words, bool Packed = false, class Input>
   __device__ __forceinline__ static void run(const Input& a) {
     static_assert(Words == 1 || Words == kWords);
     auto& e = *Tiles::template get<Control>();
@@ -353,10 +365,10 @@ struct ProjectionTile {
     if (warp == kSupply) {
       const bool leader = ops::elect_issuer();
       if constexpr (kParameter)
-        tile.supply(a, e, route, leader, offset, steps);
+        tile.supply<Packed>(a, e, route, leader, offset, steps);
       else {
         tile.supply<true>(a, e, cursor, leader);
-        tile.supply<false>(a, e, cursor, leader);
+        tile.supply<false, Packed>(a, e, cursor, leader);
       }
     } else if (issues) {
       const bool leader = ops::elect_issuer();
@@ -364,24 +376,25 @@ struct ProjectionTile {
         if (route)
           tile.issue<true, true>(steps, e, cursor, leader, {tensor});
         else
-          tile.issue<false, true>(steps, e, cursor, leader, {tensor});
+          tile.issue<false, true, Packed>(steps, e, cursor, leader, {tensor});
       } else {
         tile.issue<true>(a.route_stages, e, cursor, leader, {tensor});
-        ops::mbar_arrive_if(ops::smem_addr(&e.completion.issued), leader);
-        tile.issue<false>(a.value_stages, e, cursor, leader, {tensor});
+        if constexpr (!Packed) ops::mbar_arrive_if(ops::smem_addr(&e.completion.issued), leader);
+        tile.issue<false, false, Packed>(a.value_stages, e, cursor, leader, {tensor});
       }
       ops::commit_tensor(ops::smem_addr(&e.completion.done), leader);
     } else {
       const unsigned first = tile.row + warp * kLanes;
       if constexpr (kParameter) {
-        if (!route) tile.convert<Words>(a, e, warp, lane, offset, steps);
+        if constexpr (!Packed)
+          if (!route) tile.convert<Words>(a, e, warp, lane, offset, steps);
         float* dst = route ? a.route : a.value;
         const auto words = std::int64_t{a.values} * a.hidden;
         if (slice) dst = a.partials + (slice - 1) * words;
         tile.drain<Words>(dst, true, slice == 0, first, route ? a.routed : a.values, a.hidden, e,
                           tensor, warp, lane);
       } else {
-        tile.convert<Words>(a, e, warp, lane, 0, 0);
+        if constexpr (!Packed) tile.convert<Words>(a, e, warp, lane, 0, 0);
         const unsigned batch = a.sequence.quotient(a.first + first);
         const unsigned token = a.first + first - batch * a.sequence.size;
         auto* dst = ops::pin_address(a.dx + (first < a.rows ? batch * a.batch_stride : 0));

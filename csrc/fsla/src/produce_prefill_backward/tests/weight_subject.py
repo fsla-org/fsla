@@ -7,16 +7,19 @@ from pathlib import Path
 import torch
 
 from csrc.fsla.src.produce_prefill_backward.tests.activation_subject import bind, image_launch
+from csrc.fsla.src.produce_prefill_backward.tests.hidden_subject import check_value_panel
 
 
-def projection(x, z, dv, dr, dw, width, capacity, routed, *, slices=1, allowance=0):
+def projection(x, z, dv, dr, dw, width, capacity, routed, *, slices=1, allowance=0, packed=None):
     image = Path(__file__).resolve().parents[5] / "tests" / "pullback_probe.so"
     run = ctypes.CDLL(str(image)).weight_pullback
     run.restype = ctypes.c_char_p
-    run.argtypes = [ctypes.c_void_p, ctypes.c_int64] + [ctypes.c_void_p] * 6 + [ctypes.c_int64, ctypes.c_uint, ctypes.c_void_p]
+    run.argtypes = ([ctypes.c_void_p, ctypes.c_int64] + [ctypes.c_void_p] * 6
+                    + [ctypes.c_int64, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p])
     b, logical, hidden = x.shape
     tokens, pitch = z.shape[1:]
     values = dv.flatten(2).shape[-1]
+    check_value_panel(packed, dv, values)
     if (min(capacity, b, logical, hidden, values, routed) < 1 or width not in (64, 128)
             or max(b * tokens, logical, hidden, routed, values, pitch) >= 2 ** 31
             or tokens != (logical + 63) // 64 * 64 or not x.is_cuda or x.dtype != torch.bfloat16 or x.stride(-1) != 1
@@ -25,7 +28,7 @@ def projection(x, z, dv, dr, dw, width, capacity, routed, *, slices=1, allowance
             or dv.dtype != torch.float32 or not z.is_contiguous() or not dv.is_contiguous()
             or z.device != x.device or dv.device != x.device):
         raise ValueError("invalid projection sources")
-    sources = [x, z, dv]
+    sources = [x, z, dv] + ([] if packed is None else [packed])
     for dst, rows in ((dr, routed), (dw, values)):
         if dst is None:
             continue
@@ -48,7 +51,8 @@ def projection(x, z, dv, dr, dw, width, capacity, routed, *, slices=1, allowance
         calls.append((args, stride, z.data_ptr() + first * 64 * pitch * z.element_size(),
                       x.data_ptr(), dv.data_ptr(), None if dr is None else dr.data_ptr(),
                       None if dw is None else dw.data_ptr(),
-                      partials.data_ptr() if extra else None, extra * plane, slices))
+                      partials.data_ptr() if extra else None, extra * plane, slices,
+                      packed.data_ptr() + first * 64 * packed.shape[-1] * 2 if packed is not None else None))
 
     def call():
         stream = torch.cuda.current_stream(sources[0].device).cuda_stream
@@ -61,6 +65,9 @@ def projection(x, z, dv, dr, dw, width, capacity, routed, *, slices=1, allowance
 
 
 def timed(cell, params):
+    if params.get("both"):
+        return timed_projections(cell, params)
+
     from fsla_devtools.timing import Timed
 
     from measure.backward import prepare
@@ -91,3 +98,59 @@ def timed(cell, params):
     facts = dict(subject="producer_weight", cell=cell.name, width=params["width"], slices=slices,
                  device=torch.cuda.get_device_name(), torch=torch.__version__)
     return Timed(launch=call, built=facts, reset=reset)
+
+
+def value_panel(dv):
+    flat = dv.flatten(2)
+    pitch = (flat.shape[-1] + 15) // 16 * 16
+    packed = torch.zeros((*flat.shape[:2], pitch), device=dv.device, dtype=torch.bfloat16)
+
+    def pack():
+        packed[..., :flat.shape[-1]].copy_(flat)
+
+    return packed, pack
+
+
+def timed_projections(cell, params):
+    from fsla_devtools.timing import Timed
+
+    from csrc.fsla.src.produce_prefill_backward.tests.hidden_subject import projection as hidden_projection
+    from measure.backward import prepare
+    from measure.cells.layer import build
+
+    with torch.no_grad():
+        entry = prepare("produce_prefill_backward", build(cell))
+    inputs = entry.inputs
+    gradients = [v for pair in zip(inputs["write"], inputs["read"], strict=True) for v in pair]
+    b, t = entry.made.values.shape[:2]
+    capacity = b * t // 64
+    activate, scratch, _, _, _, _ = bind(image_launch(), inputs["routing"], entry.made,
+                                        gradients, entry.tokens, 15, capacity, verify=False)
+    activate()
+    dr, dw, dx = (entry.outputs[k] for k in ("route_W", "v_W", "x"))
+    routed = dr.numel() // dr.shape[-1]
+    pitch = (routed + 15) // 16 * 16
+    z = scratch[:2 * b * t * pitch].view(torch.bfloat16).view(b, t, pitch)
+    dv = inputs["values"]
+    weights = inputs["weights"]
+    packed, pack = value_panel(dv) if params["packed"] else (None, None)
+    slices = params["slices"]
+    hidden = hidden_projection(z, dv, weights.route_W, weights.v_W, dx, capacity, packed=packed)
+    weight = projection(inputs["x"], z, dv, dr, dw, 128, capacity, routed,
+                        slices=slices, allowance=(slices - 1) * dw.numel() * dw.element_size(), packed=packed)
+
+    def call():
+        if pack is not None:
+            pack()
+        hidden()
+        weight()
+
+    def reset():
+        dx.zero_()
+        dr.zero_()
+        dw.zero_()
+
+    reset()
+    return Timed(launch=call, reset=reset,
+                 built=dict(cell=cell.name, slices=slices,
+                            value_panel_bytes=packed.numel() * packed.element_size() if packed is not None else 0))
