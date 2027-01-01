@@ -42,6 +42,16 @@ struct Reuse {
 
   int writer, read;
 
+  //: Each visit needs at least one aligned digit line per level. Reverse
+  //: deposits read terms and contracts the writer, exchanging the two prices.
+  template <int Depth>
+  __device__ static constexpr Reuse for_channels(int channels, bool reverse = false) {
+    constexpr int digits = Depth * plan::CarryLayout::kUnit;
+    const int deposit = 2 * channels + digits;
+    const int contract = 4 * (channels + 1) + digits;
+    return reverse ? Reuse{contract, deposit} : Reuse{deposit, contract};
+  }
+
   __device__ __forceinline__ float score(float visits, int volume, int cost) const {
     return visits * (cost + 2 * volume);
   }
@@ -185,7 +195,7 @@ __device__ __forceinline__ Placement forward(const Arguments& args, int lane,
     for (int j = 1; j < read_terms; ++j) rv += table.visits<Depth>(j * kLevels, rt, base_address);
     rv *= __uint_as_float((127 - rb) << 23);
     const auto score = [&](float v, int bits, int cost) {
-      return policy.score(v, 1 << bits, cost + Depth * plan::CarryLayout::kUnit);
+      return policy.score(v, 1 << bits, cost);
     };
     const float local =
         score(best.fold.visits, old_f, policy.writer) + score(best.read.visits, old_r, policy.read);
@@ -216,7 +226,7 @@ template <int Depth, int Share, int Window, class Bt>
 __device__ __forceinline__ void select_geometry(const Arguments& args, unsigned index, int lane) {
   using Tiles = SmemLayout<Bt, 1, One<ProbabilityTile, Probability>>;
   Probability& table = *Tiles::template get<ProbabilityTile>();
-  const Reuse policy{2 * args.channels, 4 * (args.channels + 1)};
+  const auto policy = Reuse::for_channels<Depth>(args.channels);
   const auto local = grow<Depth, Share>(args, index, lane, table, policy);
   const auto pick = forward<Depth, Share, Window>(args, lane, table, policy, local);
   const auto fold_axes = ops::warp_uniform(ops::prmt(pick.ft, 0, pick.fold.forward));

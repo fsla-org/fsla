@@ -37,6 +37,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: fsla-org/fsla-devtools/.github/actions/graph@71c72ef39b54f4c3c3144a71690083cb380efe2e
+      - uses: fsla-org/fsla-devtools/.github/actions/graph@c020532e711cfc2af55afcd3a7c3c16dcf63d1b5
       - name: Run the CPU contract and examples with the runner's own worker
         run: bazel test --config=gate //fsla/tests:test_api_contract //tests/integration:test_examples

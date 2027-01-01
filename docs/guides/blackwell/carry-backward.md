@@ -9,8 +9,9 @@ Even unmasked calls visit each writer. A grid publication precedes reads by any 
 ## Planning work
 
 Share the forward probability recurrence and storage-order tie break. Ascending uses the
-forward decision directly. Descending ranks terms on the deposit side and the writer on
-the contraction side. Grow the local box, then compare the legal local prefixes and
+forward decision directly. Descending reverses the visit prices at the channel share
+in `Reuse::for_channels` for local growth. The final `Price` model accounts for
+gathers itself. Compare the legal local prefixes and
 disjoint clustered pairs. Estimate active rows per list from its probability and window
 length. Price deposit packets, padded 128-row stripes, active 32-row ranks, projected
 factor bytes, digit additions and the value drain. Compare issue, reduction and gather

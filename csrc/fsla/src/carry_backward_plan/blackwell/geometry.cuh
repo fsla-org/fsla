@@ -149,8 +149,8 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, unsigned 
   using Tiles = SmemLayout<Bt, 1, One<carry::planning::ProbabilityTile, Probability>>;
   Probability& table = *Tiles::template get<carry::planning::ProbabilityTile>();
   const auto& source = args.source;
-  const Reuse policy = args.reverse ? Reuse{4 * (Share + 1), 2 * Share}
-                                    : Reuse{2 * source.channels, 4 * (source.channels + 1)};
+  const auto policy =
+      Reuse::for_channels<Depth>(args.reverse ? Share : source.channels, args.reverse);
   const auto local = carry_plan::blackwell::grow<Depth, Share>(source, writer, lane, table, policy);
   auto pick = args.reverse ? descending<Depth, Share>(args, lane, table, local)
                            : carry_plan::blackwell::forward<Depth, Share, Window>(

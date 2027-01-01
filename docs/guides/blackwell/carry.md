@@ -92,6 +92,10 @@ and a ballot select the first matching group in storage order. Keep the gain at 
 precision through the first comparison.
 In `select_geometry`, each round doubles the box until it reaches the box volume. Score tile
 prefixes only up to one CTA's volume. Keep the winning visits as the next round's baseline.
+Bind the two visit prices once with `Reuse::for_channels`. Fold the depth-dependent
+digit bytes into these prices before the first candidate. Use them for the growth
+benefit, local prefixes and both sides of the cluster comparison. Only the distributed
+candidate pays the remote image charge.
 
 Use the same `ClusterLaunch` settings for occupancy and execution. Above eight
 CTAs, enable nonportable cluster sizes before checking the compiled kernel's
