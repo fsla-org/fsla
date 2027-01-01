@@ -52,17 +52,18 @@ def test_native_backward_descriptors_withhold_every_unimplemented_entry(family):
             assert run.returncode and "OWED" in run.stderr and all(k in run.stderr for k in kernels), run.stderr
 
 
-def test_readout_backward_is_served_independently_at_every_depth():
+@pytest.mark.parametrize("serving", ["readout_backward", "intra_backward"])
+def test_backward_entry_is_served_independently_at_every_depth(serving):
     tool = Path(__file__).resolve().parents[2] / "csrc/fsla/plan_tool"
     device = ",".join(f"{k}={v}" for k, v in registry.device_point().items())
     for ctx, kernels in registry.owed("prefill_backward"):
-        assert "readout_backward" not in kernels
+        assert serving not in kernels
         facts = {k: ctx.facts[k][0] for k in registry.kernel_schema("prefill_backward")}
         for width in range(8, 129, 8):
             facts["d_v"] = width
             call = ",".join(f"{k}={v}" for k, v in facts.items())
             run = subprocess.run([str(tool), "--kernel", "prefill_backward", "--device", device,
-                                  "--call", call, "--serving", "readout_backward"],
+                                  "--call", call, "--serving", serving],
                                  text=True, capture_output=True, timeout=30)
             assert run.returncode == 0, run.stderr
 

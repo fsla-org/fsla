@@ -71,6 +71,8 @@ _LAUNCHLESS = {
     "fsla_readout_backward_arms": "returns the compiled readout backward arm keys on the host",
     "readout_backward_bytes": "validates the descriptor and reports zero scratch on the host",
     "fsla_readout_arms": "returns the compiled readout arm keys on the host, no device work",
+    "fsla_intra_backward_arms": "returns the compiled intra backward arm keys on the host",
+    "intra_backward_bytes": "validates the descriptor and reports zero scratch on the host",
     "fsla_intra_arms": "returns the compiled intra arm keys on the host, no device work",
     "fsla_produce_decode_arms": "returns the compiled decode producer arm keys on the host, no device work",
     "fsla_produce_prefill_arms": "returns the compiled prefill producer arm keys on the host, no device work",

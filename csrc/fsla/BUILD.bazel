@@ -14,6 +14,7 @@ load("//csrc/fsla/src/intra/blackwell:arms.bzl", "INTRA_KERNEL", "INTRA_KEY")
 load("//csrc/fsla/src/produce_decode/blackwell:arms.bzl", "PRODUCE_DECODE_KERNEL", "PRODUCE_DECODE_KEY")
 load("//csrc/fsla/src/produce_prefill/blackwell:arms.bzl", "PRODUCE_PREFILL_KERNEL", "PRODUCE_PREFILL_KEY")
 load("//csrc/fsla/src/readout/blackwell:arms.bzl", "READOUT_KERNEL", "READOUT_KEY")
+load("//csrc/fsla/src/intra_backward/blackwell:arms.bzl", "INTRA_BACKWARD_KERNEL", "INTRA_BACKWARD_KEY")
 load("//csrc/fsla/src/readout_backward/blackwell:arms.bzl", "READOUT_BACKWARD_KERNEL", "READOUT_BACKWARD_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
 load(":units.bzl", "HAND_UNITS")
@@ -211,6 +212,22 @@ kernel_arms(
     unit = json.encode({
         "arm_header": "intra/blackwell/intra_arm.cuh",
         "define": "FSLA_INTRA_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": UNIT_DEPS,
+    }),
+)
+
+kernel_arms(
+    name = "intra_backward",
+    arms_file = ":intra_backward_arm_plan",
+    built_archs = BUILT_ARCHS,
+    impls = ["blackwell"],
+    includer = "intra_backward/intra_backward.cu and the intra_backward arm units",
+    kernel = INTRA_BACKWARD_KERNEL,
+    key = INTRA_BACKWARD_KEY,
+    unit = json.encode({
+        "arm_header": "intra_backward/blackwell/intra_backward_arm.cuh",
+        "define": "FSLA_INTRA_BACKWARD_ARM_DEFINE",
         "copts": NVCC_FLAGS,
         "deps": UNIT_DEPS,
     }),

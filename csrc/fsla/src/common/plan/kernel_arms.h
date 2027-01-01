@@ -314,7 +314,29 @@ template <>
 struct ArmFamily<family::CarryBackwardWrite> : OwedMatcher<prefill_backward::Kernel> {};
 
 template <>
-struct ArmFamily<family::IntraBackward> : OwedMatcher<prefill_backward::Kernel> {};
+struct ArmFamily<family::IntraBackward> {
+  using Arm = PullbackArm;
+  using Reach = PullbackReach;
+  using Facts = prefill_backward::Facts;
+  using Read = prefill_backward::Reader;
+  static constexpr std::array<const char*, 3> fields = {"depth", "widest", "channels"};
+  static constexpr const char* matcher = "csrc/fsla/src/common/plan/prefill_backward_arms.h";
+
+  static constexpr Arm key(const Arm& a) { return a; }
+
+  static constexpr Reach reach(const Facts& d) { return pullback_reach(d); }
+
+  static constexpr Arm arm(const Facts& d) { return reach(d).one(); }
+
+  static std::string read(const Facts& d) { return spell<prefill_backward::Kernel>(d); }
+
+  static bool launch_reflects(const Facts& d) {
+    const auto call = pullback_call(d);
+    const auto& s = call.shape;
+    const int width = *std::max_element(s.widths, s.widths + s.levels);
+    return call.arm == Arm{s.levels, width, intra_backward::rounded(s.channels, kIntraWidths[0])};
+  }
+};
 
 template <>
 struct ArmFamily<family::ProducePrefillBackward> : OwedMatcher<produce_prefill_backward::Kernel> {};

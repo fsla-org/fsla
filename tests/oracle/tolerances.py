@@ -35,8 +35,10 @@ measured under it on an H100, 2026-11-29 (see `DECODE_STATE`): worst 0.436 of it
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import torch
-from fsla_devtools.compare import Clause, Rule
+from fsla_devtools.compare import Cell, Clause, Rule
 
 #: The derived bf16 family budget. See the module docstring for the derivation.
 BF16_RTOL = 1e-2
@@ -263,6 +265,48 @@ def _seed_allowance(reference, cell):
 READOUT_RECIPROCAL = Rule("readout reciprocal", clauses=(Clause(rtol=6 / (2**24 - 6)),))
 READOUT_SEEDS = Rule("readout seeds", clauses=(), derive=_seed_allowance)
 
+
+@dataclass(frozen=True, kw_only=True)
+class IntraGradientCell(Cell):
+    """Operand magnitudes and the reduction lengths for one routing or value plane."""
+
+    dot: torch.Tensor | None
+    channels: int
+    depth: int
+    terms: int
+    tokens: int
+    write: bool
+
+
+def _derive_intra_gradient(reference, cell):
+    """Bound signed contractions against operand magnitudes in the normal range.
+
+    High digits divided by 64 have exact Grams (256 * 255² < 2²⁴). Each of
+    two scale products costs at most 3D-1 roundings for 64/255, application and
+    combination. Allow D products of Grams and coefficients, the derivative FMA
+    or reciprocal multiply, final scaling and addition into a zero plane. The
+    value sum adds G-1 terms before the one BF16 pack. As in the forward rule,
+    charge a full FP32 ulp per 16-element dot step, two steps per opposite panel, including
+    all G terms for dWrite. The dy dot rounds before the FMA, so its absolute
+    products propagate separately even where the signed derivative cancels.
+    """
+    assert cell.magnitudes is not None
+    u = 2.0 ** -24
+    steps = 2 * ((cell.tokens + 31) // 32) * (cell.terms if cell.write else 1)
+    scalar = 2 * (3 * cell.depth - 1) + cell.depth + 3
+    if cell.dot is None:
+        scalar += cell.terms - 1
+    gain = (1 + U_BF16) * (1 + u) ** scalar * (1 + 2 * u) ** steps
+    bound = (gain - 1) * cell.magnitudes
+    if cell.dot is not None:
+        dot_error = (1 + 2 * u) ** ((cell.channels + 15) // 16) - 1
+        bound = bound + gain * dot_error * cell.dot
+    return (Clause(atol=bound),)
+
+
+INTRA_GRADIENT = Rule("intra gradient", clauses=(), derive=_derive_intra_gradient)
+
+
 #: Backward interfaces with no approved arithmetic budget require exact equality for diagnostics.
 BACKWARD_DIAGNOSTIC = Rule("backward diagnostic", clauses=(Clause(atol=0.0),))
 
@@ -284,6 +328,7 @@ RULES = (
     PRODUCE_GAIN,
     INTRA_NUM,
     INTRA_DEN,
+    INTRA_GRADIENT,
     PREFILL_READOUT,
     PREFILL_STATE,
     READOUT_MODEL,

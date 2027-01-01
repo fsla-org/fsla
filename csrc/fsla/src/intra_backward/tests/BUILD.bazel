@@ -1,7 +1,23 @@
-"""Inputs to the isolated backward comparison."""
+"""Intra backward ownership and isolated numerical checks."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "cpu_test", "device_test")
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//:__subpackages__"],
+)
+
+cpu_test(
+    name = "test_intra_backward_layout",
+    data = [
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests:intra_backward_probe",
+        "//tests/oracle:tolerances.py",
+    ],
+)
 
 filegroup(
     name = "oracle_pair",
@@ -12,6 +28,22 @@ filegroup(
         "//tests/oracle:reference.py",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+device_test(
+    name = "test_intra_backward_supply_device",
+    file = "test_intra_backward_supply",
+    timeout = "short",
+    data = [
+        "//:library",
+        "//:pyproject.toml",
+        "//fsla/ops:backward",
+        "//fsla/ops:window",
+        "//fsla/ops:_ext",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
 )
 
 tree_part(
