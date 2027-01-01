@@ -17,7 +17,7 @@ from measure.training import TrainingCall, fixture
 from tests.oracle.tolerances import BACKWARD_DIAGNOSTIC
 
 pytestmark = pytest.mark.cuda
-_OWED = pytest.mark.requires_kernel("intra_backward", "produce_prefill_backward")
+_OWED = pytest.mark.requires_kernel("intra_backward")
 
 
 def _tail(layer, hidden, strategy):
