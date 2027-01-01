@@ -18,6 +18,6 @@ concurrency:
 
 jobs:
   repro:
-    uses: fsla-org/fsla-devtools/.github/workflows/repro.yml@97c852823de822b04f290689fb084acb24e52870
+    uses: fsla-org/fsla-devtools/.github/workflows/repro.yml@eda000840481036dd87c1795e493eaaa865e28d8
     with:
       timeout_minutes: 360

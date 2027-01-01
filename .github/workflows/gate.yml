@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   gate:
-    uses: fsla-org/fsla-devtools/.github/workflows/gate.yml@97c852823de822b04f290689fb084acb24e52870
+    uses: fsla-org/fsla-devtools/.github/workflows/gate.yml@eda000840481036dd87c1795e493eaaa865e28d8
     secrets: inherit
     with:
       # the whole graph's environment (torch and its CUDA libraries) builds on a fresh runner: four hours
