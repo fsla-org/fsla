@@ -38,6 +38,12 @@ fails if it drifts): change the contract, not the table.
 | Compute capability | GPUs | levels | width_1 | width_2 | width_3 | width_4 | read_terms | write_heads | hidden | d_v | tokens | batch_terms | solve_softmax | solve_entmax_15 | solve_entmax_2 | copy_tied | residues | Toolchain | Assembler | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `sm_100a` | B200 | 1, 2, 3, 4 | 1..256 | 0, 1..256 | 0, 1..256 | 0, 1..256 | 1..16 | 1..2147483647 | 8..2147483647 | 2..256 | 1..2147483647 | 1..536870911 | 0..1 | 0..1 | 0..1 | 0..1 | 0..1 | `cu13` | ptxas 13.5.37 | built |
+
+**`produce_prefill_backward`**
+
+| Compute capability | GPUs | levels | width_1 | width_2 | width_3 | width_4 | read_terms | write_heads | hidden | d_v | tokens | batch_terms | solve_softmax | solve_entmax_15 | solve_entmax_2 | copy_tied | edges | logical_tokens | Toolchain | Assembler | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `sm_100a` | B200 | 1, 2, 3, 4 | 1..256 | 0, 1..256 | 0, 1..256 | 0, 1..256 | 1..16 | 1..2147483647 | 8..2147483647 | 8..128 | 64..2147483584 | 1..536870911 | 0..1 | 0..1 | 0..1 | 0..1 | 0..31 | 1..2147483647 | `cu13` | ptxas 13.5.37 | built |
 <!-- END GENERATED: tools/supported.py --contract -->
 
 ## Why

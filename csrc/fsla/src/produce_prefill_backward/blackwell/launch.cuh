@@ -12,6 +12,9 @@
 
 namespace fsla::produce_prefill_backward::blackwell {
 
+//: FIXED by CUDA's y and z grid limits.
+inline constexpr unsigned kGridYZ = 65535;
+
 //: One write with every tied use, or one independent read. The maximum pointer
 //: starts at the first supplying plane, including the ungained tied-read case.
 struct Solve {
@@ -71,5 +74,26 @@ struct Bias {
   std::int64_t total;
   float* split = nullptr;
 };
+
+struct Pack {
+  const float* src;
+  std::uint16_t* dst;
+  unsigned first, rows, values, pitch;
+};
+
+template <int Threads>
+cudaError_t launch_pack(const Pack& args, cudaStream_t stream);
+
+template <int Width>
+cudaError_t launch_activation(const Activation& args, cudaStream_t stream);
+
+template <int Threads>
+cudaError_t launch_bias(const Bias& args, cudaStream_t stream);
+
+template <int Words, int Packed>
+cudaError_t launch_hidden(const Hidden& args, unsigned blocks, cudaStream_t stream);
+
+template <int Words, int Width, int Packed>
+cudaError_t launch_weight(const Weight& args, unsigned blocks, cudaStream_t stream);
 
 }  // namespace fsla::produce_prefill_backward::blackwell

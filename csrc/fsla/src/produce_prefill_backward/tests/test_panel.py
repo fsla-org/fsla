@@ -25,7 +25,7 @@ def test_panel_balance():
     assert uneven == (65 * tile, 128, 992, 65 * 64 * 992 * 2, 0, 65, 65, 64)
 
 
-def test_selected_edges_and_allowances():
+def test_workspace_round_trip():
     """Cover every nonempty gradient subset, odd columns and panels straddling batches."""
     cases = []
     for routed, gains in ((3, 0), (15, 1), (512, 2), (16 * 256 * 4 + 1024, 17)):

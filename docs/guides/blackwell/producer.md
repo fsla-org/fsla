@@ -435,9 +435,8 @@ more holding the cursor beside a row.
 
 The private activation fixture isolates the first part of the
 [producer pullback](../../specs/kernels/prefill-backward.md#support-and-precision).
-It has no public numerical descriptor. The measured call covers activation and
-bias reduction, excluding copies used to inspect intermediate gradients. The
-full producer measurement requires the hidden and weight contractions too.
+The fixture times activation and bias reduction independently. The production
+entry also runs the hidden and weight contractions for their requested edges.
 
 ### Storage and panel sizing
 
@@ -460,7 +459,9 @@ by N. Split the tiles into N contiguous ranges, the first T modulo N ranges
 one tile longer than the rest. Because C is at most L and N times C is at
 least T, using C in place of L gives the same N. `PanelLayout::recover` uses
 that identity to validate and reconstruct the schedule from the payload view.
-Tiles from consecutive sequences may share a panel. The physical token index
+The production `WorkspacePlan` also prices the optional packed value panel and
+split reduction buffers. It validates the same byte-view round trip before
+launching. Tiles from consecutive sequences may share a panel. The physical token index
 of a plane resets at each batch boundary.
 
 ### Activation workers

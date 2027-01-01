@@ -19,6 +19,7 @@ files:
   - "csrc/fsla/src/readout_backward/**"
   - "csrc/fsla/src/produce_decode/**"
   - "csrc/fsla/src/produce_prefill/**"
+  - "csrc/fsla/src/produce_prefill_backward/**"
   - "tools/lint/fixtures/**"
 rule:
   kind: preproc_include

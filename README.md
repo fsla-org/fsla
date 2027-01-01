@@ -114,7 +114,7 @@ A valid end-to-end configuration must satisfy every operation it calls.
 | `prefill_backward` | -- | -- | -- | -- | -- | -- | not built |
 | `produce_decode` | B200 (`sm_100a`) | 1 to 4 | 1 to 256 | 2 to 256 | softmax, entmax 1.5, entmax 2 | CUDA 13.5 | built |
 | `produce_prefill` | B200 (`sm_100a`) | 1 to 4 | 1 to 256 | 2 to 256 | softmax, entmax 1.5, entmax 2 | CUDA 13.5 | built |
-| `produce_prefill_backward` | -- | -- | -- | -- | -- | -- | not built |
+| `produce_prefill_backward` | B200 (`sm_100a`) | 1 to 4 | 1 to 256 | 8 to 128 | softmax, entmax 1.5, entmax 2 | CUDA 13.5 | built |
 <!-- END GENERATED: tools/supported.py -->
 
 - Use one to four levels with logical widths 1 to 256. Storage rounds each up to a power of two

@@ -8,10 +8,12 @@
 namespace fsla::produce_prefill_backward::blackwell {
 
 template <int Cc>
-using HiddenProgram = ProjectionTile<arch::BuildTag<arch::Build{Cc}>, plan::ProduceLayout::kBlockTokens>;
+using HiddenProgram =
+    ProjectionTile<arch::BuildTag<arch::Build{Cc}>, plan::ProduceLayout::kBlockTokens>;
 
 template <int Cc, int Words, int Packed>
-__global__ __launch_bounds__(HiddenProgram<Cc>::kThreads, 2) void hidden_kernel(const __grid_constant__ Hidden a) {
+__global__ __launch_bounds__(HiddenProgram<Cc>::kThreads, 2) void hidden_kernel(
+    const __grid_constant__ Hidden a) {
   HiddenProgram<Cc>::template run<Words, (Packed != 0)>(a);
 }
 

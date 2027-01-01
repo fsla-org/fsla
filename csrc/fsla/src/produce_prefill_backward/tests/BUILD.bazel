@@ -392,6 +392,19 @@ filegroup(
     visibility = ["//:__subpackages__"],
 )
 
+device_test(
+    name = "test_production",
+    file = "test_production",
+    timeout = "short",
+    data = [
+        ":oracle_pair",
+        "//:library",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "@warpline//:facts_files",
+    ],
+)
+
 tree_part(
     name = "tracked",
     files = TRACKED[package_name()],

@@ -36,8 +36,8 @@ def _layer():
     return fsla.FSLA(fsla.Routing((5, 7), write, (read, read), bias=True), hidden_size=16, num_heads=3, d_v=5)
 
 
-@pytest.mark.parametrize("family", ["prefill_backward", "produce_prefill_backward"])
-def test_native_backward_descriptors_withhold_every_unimplemented_entry(family):
+def test_native_backward_descriptors_withhold_every_unimplemented_entry():
+    family = "prefill_backward"
     tool = Path(__file__).resolve().parents[2] / "csrc/fsla/plan_tool"
     device = ",".join(f"{k}={v}" for k, v in registry.device_point().items())
     assert not registry.contexts(family)
@@ -75,8 +75,7 @@ def test_training_rejects_owed_descriptors_before_forward(monkeypatch, length):
     monkeypatch.setattr(training, "launch_prefill", lambda *a, **kw: pytest.fail("producer reached"))
     with pytest.raises(KernelNotBuilt, match="intra_backward"):
         layer(x)
-    with pytest.raises(KernelNotBuilt, match="produce_prefill_backward"):
-        backward.projection_descriptor(x, layer.routing, layer._weights(x), 1)
+    assert backward.projection_descriptor(x, layer.routing, layer._weights(x), 1).words
     with pytest.raises(BackwardNotImplemented, match="continuation"):
         layer(x, fsla.LayerContinuation(layer.new_state(1, x.device)))
 

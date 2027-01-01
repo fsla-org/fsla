@@ -26,6 +26,7 @@ HAND_UNITS = [
     "src/intra/intra.cu",
     "src/produce_decode/produce_decode.cu",
     "src/produce_prefill/produce_prefill.cu",
+    "src/produce_prefill_backward/produce_prefill_backward.cu",
     "src/readout/readout.cu",
     "src/readout_backward/readout_backward.cu",
 ]

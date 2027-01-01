@@ -130,36 +130,22 @@ struct Routing {
   }
 };
 
-inline Routing checked_routing(const Tensor& x, const Tensor& route_W,
-                               const std::optional<Tensor>& route_bias, const Tensor& gain_bias,
-                               const Tensor& v_W, const std::vector<I64>& widths,
-                               const std::vector<I64>& codes, const std::vector<I64>& gain_slots,
-                               int device) {
-  STD_TORCH_CHECK(x.dim() == 3 && route_W.dim() == 3 && v_W.dim() == 2,
-                  "the producer takes x [B, T, hidden], route_W [H, columns, hidden] and v_W "
-                  "[H d_v, hidden]");
-  const I64 batch = x.size(0), hidden = x.size(2), heads = route_W.size(0);
+inline Routing routing_geometry(const std::vector<I64>& widths, const std::vector<I64>& codes,
+                                const std::vector<I64>& gain_slots, I64 terms, I64 heads,
+                                I64 hidden, I64 channels, I64 batch_terms) {
   const I64 levels = static_cast<I64>(widths.size());
   STD_TORCH_CHECK(levels >= 1 && levels <= Layout::kMaxLevels && codes.size() % levels == 0,
                   "the producer takes one to four levels and a solve code a side and level");
   for (const I64 width : widths)
     STD_TORCH_CHECK(width >= 1 && width <= Layout::kTileColumns,
                     "the producer's level width is 1 to 256, got ", width);
-  const I64 sides = static_cast<I64>(codes.size()) / levels, terms = sides - 1;
-  STD_TORCH_CHECK(
-      terms >= 1 && terms <= Layout::kMaxTerms && static_cast<I64>(gain_slots.size()) == sides,
-      "the producer takes 1 to 16 read terms and a gain slot a side");
-  STD_TORCH_CHECK(heads >= 1 && v_W.size(0) % heads == 0, "v_W holds a whole d_v a write head");
-  const I64 channels = v_W.size(0) / heads;
-  STD_TORCH_CHECK(channels % 2 == 0 && channels >= 2 && channels <= Layout::kTileColumns,
-                  "the producer's value channels are even and at most 256, got ", channels);
-  STD_TORCH_CHECK(Layout::valid_hidden(hidden),
-                  "the producer's hidden width is a multiple of 8, at least 8, got ", hidden);
-
+  const I64 sides = static_cast<I64>(codes.size()) / levels;
+  STD_TORCH_CHECK(sides == terms + 1 && terms >= 1 && terms <= Layout::kMaxTerms
+                      && static_cast<I64>(gain_slots.size()) == sides,
+                  "the producer takes 1 to 16 read terms and a gain slot a side");
   Routing result{};
   auto& [call, row_widths, target, gain_slot, rows, gain_count, routing, input] = result;
-  call = {widths, terms, heads, hidden, channels, batch * heads * terms, {false, false, false},
-          false};
+  call = {widths, terms, heads, hidden, channels, batch_terms, {false, false, false}, false};
   for (I64 side = 0; side < sides; ++side) {
     for (I64 level = 0; level < levels; ++level) {
       const I64 code = codes[side * levels + level];
@@ -185,7 +171,35 @@ inline Routing checked_routing(const Tensor& x, const Tensor& route_W,
     gain_slot[side] = static_cast<std::int8_t>(slot);
     gain_count += slot >= 0;
   }
-  input = checked_hidden(x, device);
+  return result;
+}
+
+inline Routing checked_routing(const Tensor& x, const Tensor& route_W,
+                               const std::optional<Tensor>& route_bias, const Tensor& gain_bias,
+                               const Tensor& v_W, const std::vector<I64>& widths,
+                               const std::vector<I64>& codes, const std::vector<I64>& gain_slots,
+                               int device) {
+  STD_TORCH_CHECK(x.dim() == 3 && route_W.dim() == 3 && v_W.dim() == 2,
+                  "the producer takes x [B, T, hidden], route_W [H, columns, hidden] and v_W "
+                  "[H d_v, hidden]");
+  const I64 batch = x.size(0), hidden = x.size(2), heads = route_W.size(0);
+  STD_TORCH_CHECK(heads >= 1 && v_W.size(0) % heads == 0, "v_W holds a whole d_v a write head");
+  const I64 channels = v_W.size(0) / heads;
+  STD_TORCH_CHECK(channels % 2 == 0 && channels >= 2 && channels <= Layout::kTileColumns,
+                  "the producer's value channels are even and at most 256, got ", channels);
+  STD_TORCH_CHECK(Layout::valid_hidden(hidden),
+                  "the producer's hidden width is a multiple of 8, at least 8, got ", hidden);
+
+  const I64 levels = static_cast<I64>(widths.size());
+  STD_TORCH_CHECK(levels >= 1 && levels <= Layout::kMaxLevels,
+                  "the producer takes one to four levels");
+  const I64 terms = static_cast<I64>(codes.size()) / levels - 1;
+  STD_TORCH_CHECK(terms >= 1 && batch > 0 && heads <= INT64_MAX / terms / batch,
+                  "the producer needs a representable read term count");
+  auto result = routing_geometry(widths, codes, gain_slots, terms, heads, hidden, channels,
+                                 batch * heads * terms);
+  const auto routing = result.routing, gain_count = static_cast<I64>(result.gain_count);
+  result.input = checked_hidden(x, device);
   operand(route_W, device, Dtype::BFloat16, {heads, routing + gain_count, hidden},
           "the producer's routing weights");
   operand(v_W, device, Dtype::BFloat16, {heads * channels, hidden}, "the producer's value weights");

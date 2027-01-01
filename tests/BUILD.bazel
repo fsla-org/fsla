@@ -249,10 +249,10 @@ cc_library(
         ":bias_probe_selection",
         ":hidden_probe_selection",
         ":weight_probe_selection",
-        "//tests/integration/fixtures:producer_activation_arm.cuh",
-        "//tests/integration/fixtures:producer_bias_arm.cuh",
-        "//tests/integration/fixtures:producer_hidden_arm.cuh",
-        "//tests/integration/fixtures:producer_weight_arm.cuh",
+        "//csrc/fsla/src/produce_prefill_backward/blackwell:produce_prefill_backward_arm.cuh",
+        "//csrc/fsla/src/produce_prefill_backward/blackwell:produce_prefill_backward_bias_arm.cuh",
+        "//csrc/fsla/src/produce_prefill_backward/blackwell:produce_prefill_backward_hidden_arm.cuh",
+        "//csrc/fsla/src/produce_prefill_backward/blackwell:produce_prefill_backward_weight_arm.cuh",
     ],
     includes = ["generated", "integration/fixtures"],
     deps = ["//csrc/fsla:headers"],
@@ -261,13 +261,13 @@ cc_library(
 #: Compile the private activation and bias programs independently of numerical descriptor coverage.
 kernel_arms(
     name = "activation_probe",
-    arms_file = "//tests/integration/fixtures:activation_probe_arm_rows.json",
+    arms_file = "//csrc/fsla/src/produce_prefill_backward/blackwell:activation_arm_rows.json",
     built_archs = BUILT_ARCHS,
     impls = ["blackwell"],
     includer = "the producer backward activation probe",
     key = PRODUCE_PREFILL_BACKWARD_KEY,
     unit = json.encode({
-        "arm_header": "producer_activation_arm.cuh",
+        "arm_header": "produce_prefill_backward/blackwell/produce_prefill_backward_arm.cuh",
         "define": "FSLA_ACTIVATION_ARM_DEFINE",
         "copts": NVCC_FLAGS,
         "deps": [":pullback_headers"],
@@ -283,13 +283,13 @@ fixture_arms_checks(
 
 kernel_arms(
     name = "bias_probe",
-    arms_file = "//tests/integration/fixtures:bias_probe_arm_rows.json",
+    arms_file = "//csrc/fsla/src/produce_prefill_backward/blackwell:bias_arm_rows.json",
     built_archs = BUILT_ARCHS,
     impls = ["blackwell"],
     includer = "the producer backward bias probe",
     key = PRODUCE_PREFILL_BACKWARD_BIAS_KEY,
     unit = json.encode({
-        "arm_header": "producer_bias_arm.cuh",
+        "arm_header": "produce_prefill_backward/blackwell/produce_prefill_backward_bias_arm.cuh",
         "define": "FSLA_BIAS_ARM_DEFINE",
         "copts": NVCC_FLAGS,
         "deps": [":pullback_headers"],
@@ -305,13 +305,13 @@ fixture_arms_checks(
 
 kernel_arms(
     name = "hidden_probe",
-    arms_file = "//tests/integration/fixtures:hidden_probe_arm_rows.json",
+    arms_file = "//csrc/fsla/src/produce_prefill_backward/blackwell:hidden_arm_rows.json",
     built_archs = BUILT_ARCHS,
     impls = ["blackwell"],
     includer = "the producer backward hidden probe",
     key = PRODUCE_PREFILL_BACKWARD_HIDDEN_KEY,
     unit = json.encode({
-        "arm_header": "producer_hidden_arm.cuh",
+        "arm_header": "produce_prefill_backward/blackwell/produce_prefill_backward_hidden_arm.cuh",
         "define": "FSLA_HIDDEN_ARM_DEFINE",
         "copts": NVCC_FLAGS,
         "deps": [":pullback_headers"],
@@ -355,7 +355,7 @@ kernel_arms(
     includer = "the producer backward weight probe",
     key = PRODUCE_PREFILL_BACKWARD_WEIGHT_KEY,
     unit = json.encode({
-        "arm_header": "producer_weight_arm.cuh",
+        "arm_header": "produce_prefill_backward/blackwell/produce_prefill_backward_weight_arm.cuh",
         "define": "FSLA_WEIGHT_ARM_DEFINE",
         "copts": NVCC_FLAGS,
         "deps": [":pullback_headers"],

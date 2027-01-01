@@ -7,9 +7,7 @@
 #include <optional>
 #include <vector>
 #include "intra_backward/api.cuh"
-#include "produce_prefill_backward/api.cuh"
 #include "plan/prefill_backward/contract.h"
-#include "plan/produce_prefill_backward/contract.h"
 #include "plan/planner.h"
 
 namespace fsla::plan {
@@ -40,23 +38,3 @@ void run(std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vec
 }
 
 }  // namespace fsla::intra_backward
-
-namespace fsla::produce_prefill_backward {
-
-std::vector<std::int64_t> bytes(std::int64_t, std::vector<std::int64_t>, std::vector<std::int64_t>,
-                                std::vector<std::int64_t>, std::vector<std::int64_t> descriptor,
-                                std::optional<std::int64_t>) {
-  plan::match_owed<plan::produce_prefill_backward::Kernel>(descriptor, "produce_prefill_backward");
-}
-
-void run(Tensor, Tensor, std::optional<Tensor>, Tensor, Tensor, std::vector<Tensor>,
-         std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>,
-         std::vector<std::int64_t>, std::vector<Tensor>, std::vector<Tensor>, Tensor, Tensor,
-         std::vector<Tensor>, std::vector<Tensor>, Tensor, std::optional<Tensor>,
-         std::optional<Tensor>, std::optional<Tensor>, std::optional<Tensor>, std::optional<Tensor>,
-         std::vector<std::int64_t>, std::vector<std::int64_t>, std::vector<std::int64_t>, Tensor,
-         std::vector<std::int64_t> descriptor) {
-  plan::match_owed<plan::produce_prefill_backward::Kernel>(descriptor, "produce_prefill_backward");
-}
-
-}  // namespace fsla::produce_prefill_backward

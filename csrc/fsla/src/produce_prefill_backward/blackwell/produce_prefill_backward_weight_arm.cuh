@@ -11,7 +11,8 @@ template <int Cc, int Width>
 using WeightProgram = ProjectionTile<arch::BuildTag<arch::Build{Cc}>, Width>;
 
 template <int Cc, int Words, int Width, int Packed>
-__global__ __launch_bounds__((WeightProgram<Cc, Width>::kThreads), 2) void weight_kernel(const __grid_constant__ Weight a) {
+__global__ __launch_bounds__((WeightProgram<Cc, Width>::kThreads), 2) void weight_kernel(
+    const __grid_constant__ Weight a) {
   WeightProgram<Cc, Width>::template run<Words, (Packed != 0)>(a);
 }
 
@@ -57,11 +58,12 @@ cudaError_t launch_weight(const Weight& args, unsigned blocks, cudaStream_t stre
     if (slices == 1) return cudaSuccess;
     const auto elements = std::int64_t{rows} * args.hidden;
     config.gridDim = dim3(1 + (elements - 1) / kFinishThreads);
-    return stamp_rows::launch_kernel<0>(config, weight_finish<kFinishThreads>, "weight_finish",
-                                       out, partials, elements, slices - 1);
+    return stamp_rows::launch_kernel<0>(config, weight_finish<kFinishThreads>, "weight_finish", out,
+                                        partials, elements, slices - 1);
   };
   const auto route = finish(args.route, args.route_partials, args.routed, args.route_slices);
-  return route == cudaSuccess ? finish(args.value, args.value_partials, args.values, args.slices) : route;
+  return route == cudaSuccess ? finish(args.value, args.value_partials, args.values, args.slices)
+                              : route;
 }
 
 }  // namespace fsla::produce_prefill_backward::blackwell
