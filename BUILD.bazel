@@ -11,7 +11,8 @@ load("//csrc/fsla/src/produce_prefill_backward/blackwell:arms.bzl", "PRODUCE_PRE
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
 load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
-load("//bazel:arms.bzl", "KERNELS")
+load("//bazel:arms.bzl", "ARM_TABLES", "KERNELS")
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("//bazel:checks.bzl", "library_checks")
 load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "distributed_library", "full_contract_test", "graph_only_test", "lint_test", "lock_update", "fsla_extension", "fsla_wheels", "ratchet_test", "package_hermetic_test", "repo_checks", "tool_output", "tool_run", "tool_test", "tree_part")
 load("@warpline//:defs.bzl", "warpline_listing")
@@ -38,6 +39,18 @@ exports_files([
 #: THE LOCK, which fsla-devtools' environment extension reads into the environment it composes (`MODULE.bazel`'s `lock`): the one export
 #: another module's repositories load
 exports_files(["requirements.lock"], visibility = ["//visibility:public"])
+
+#: An instrument reads its inputs at their output paths. Match the layout of an entry without copying the entry's venv.
+[
+    copy_file(
+        name = "measurement_" + table.name,
+        src = table,
+        out = path,
+        allow_symlink = True,
+        visibility = ["//measure/tests:__pkg__"],
+    )
+    for table, path in ARM_TABLES.items()
+]
 
 #: THE BUILD'S PARAMETERS. The defaults are the shipped build: every built architecture, every arm, every part; any
 #: other value is an iteration build, which its record says.

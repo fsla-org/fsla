@@ -4,6 +4,7 @@ load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//tests:tier.bzl", "DEVICE_NEEDS", "cpu_test", "device_test", "numerical_evidence")
 load("//bazel:defs.bzl", "instrument", "results_store", "tree_part")
 load("@fsla_cells//:cells.bzl", "CELLS")
+load("//bazel:arms.bzl", "ARM_TABLES")
 
 package(default_visibility = ["//tests:__pkg__"])
 
@@ -237,7 +238,12 @@ _TRAINING_CASES = {
         name = name,
         tool = "training_checks.py",
         arguments = args,
-        data = _BENCH_DATA + ["//measure:bundle", "//measure:training.py", "//tests/oracle:layer_training", "//:library"],
+        data = [
+            "//measure:bundle",
+            "//measure:bundle_code",
+            "//tests/oracle:layer_training",
+            "//:library",
+        ] + ["//:" + path for path in ARM_TABLES.values()],
         needs = DEVICE_NEEDS,
         timeout_s = 900,
         tags = ["manual"],

@@ -34,6 +34,9 @@ load("//bazel/private:common.bzl", "rows_file", "tree_transition")
 #: implementation (`csrc/fsla/src/<kernel>/<family>/`): the build rules read this list and no other.
 KERNELS = ["carry", "carry_backward_plan", "carry_backward_read", "carry_backward_write", "carry_plan", "decode", "intra", "intra_backward", "produce_decode", "produce_prefill", "produce_prefill_backward", "readout", "readout_backward"]
 
+#: The provider reads the same generated tables in timing bundles and numerical instruments.
+ARM_TABLES = {Label("//csrc/fsla:%s_table" % family): "build/generated/%s_arms.py" % family for family in KERNELS}
+
 #: THE MATCHERS THE BUILD HOLDS, each with the kernel registries whose descriptors it reads (`hardware/kernels/<kernel>`,
 #: docs/specs/interface/descriptors.md): `arms_gen` evaluates
 #: the matcher over those kernels' contexts (`//hardware:contexts.<family>_<kernel>`: the contract's and the contexts of the owed
