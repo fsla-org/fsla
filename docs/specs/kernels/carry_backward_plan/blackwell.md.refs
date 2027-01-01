@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "9cfdcb00f7c3", "reviewed": true, "sha256": "7035eda39010ff60", "target": "docs/specs/interface/execution.md#workspace-allowances"}
+{"pinned_at": "2c3fa8f71c83", "reviewed": true, "sha256": "cf6e083b18dcf7cf", "target": "docs/specs/interface/execution.md#workspace-allowances"}
 {"pinned_at": "79a12659acc5", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_plan/blackwell.md"}
 {"pinned_at": "6d31a21f47c8", "reviewed": true, "sha256": "53f4995931530e10", "target": "docs/specs/kernels/carry_plan/blackwell.md#selection"}
 {"pinned_at": "79a12659acc5", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/prefill-backward.md"}

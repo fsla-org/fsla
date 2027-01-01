@@ -116,7 +116,7 @@ def _replay(layer, x, strategy, shape):
         if bounds[1] == length:
             states.pop(block, None)
 
-    if isinstance(strategy.forward, TokenFirst):
+    if strategy.forward is TokenFirst:
         for bounds in ranges:
             for block in blocks:
                 segment(block, bounds)

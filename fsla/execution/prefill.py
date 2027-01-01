@@ -35,12 +35,9 @@ def _observe_execution():
 def select(layer, context: ExecutionContext, state):
     """Select once, validate the whole call, and dispatch the requested traversal."""
     strategy = layer.execution(context)
-    if context.training is not None:
-        if not isinstance(strategy, TrainingStrategy):
-            raise TypeError("training requires a TrainingStrategy")
-        shape = _shape(context, strategy.forward)
-    else:
-        shape = _shape(context, strategy)
+    if (context.training is not None) != isinstance(strategy, TrainingStrategy):
+        raise TypeError("training requires a TrainingStrategy and inference requires a forward strategy")
+    shape = _shape(context, strategy)
     if context.device.type == "cuda":
         # Also cover explicit choices. Every smaller block and tail fits the same index bounds.
         step_bytes(shape.block_context(context), shape.tokens)

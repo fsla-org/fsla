@@ -46,16 +46,17 @@ def _tail(layer, hidden, strategy):
 
 
 @pytest.mark.parametrize("forward", [fsla.HeadFirst, fsla.TokenFirst])
-@pytest.mark.parametrize("backward", [fsla.ReadFirst, fsla.WriteFirst])
-def test_tail_reaches_earlier_writes_and_parameter_update(forward, backward):
+@pytest.mark.parametrize("backward", [fsla.HeadFirst, fsla.TokenFirst])
+@pytest.mark.parametrize("scan", [fsla.ReadFirst, fsla.WriteFirst])
+def test_tail_reaches_earlier_writes_and_parameter_update(forward, backward, scan):
     torch.manual_seed(4160)
     term = fsla.RoutingTerm((fsla.softmax(), fsla.softmax()), gain=True)
     routing = fsla.Routing((16, 16), term, (term, term), bias=True)
     layer = fsla.FSLA(routing, hidden_size=128, num_heads=2, d_v=64).cuda().train()
     hidden = torch.randn(1, 4160, 128, device="cuda", dtype=torch.bfloat16)
-    split = fsla.TrainingStrategy(forward(max_heads=1, max_tokens=4096), backward())
+    split = fsla.TrainingStrategy(forward, backward, scan, max_heads=1, max_tokens=4096)
     actual, call = _tail(layer, hidden, split)
-    whole, _ = _tail(layer, hidden, fsla.TrainingStrategy(fsla.HeadFirst(), fsla.ReadFirst()))
+    whole, _ = _tail(layer, hidden, fsla.TrainingStrategy(fsla.HeadFirst, fsla.HeadFirst, fsla.ReadFirst))
     reference, cells = training.reference(call)
     del reference["output"]
     _compare(actual, reference, cells, "segmented")
@@ -72,7 +73,7 @@ def _replay_fixture(terms):
         # Keep the short tail and both writer blocks in the forced traversal.
         term = fsla.RoutingTerm((fsla.softmax(), fsla.softmax()), gain=True)
         routing = fsla.Routing((16, 16), term, (term, term), bias=True)
-        choice = fsla.TrainingStrategy(fsla.TokenFirst(max_tokens=4096, max_heads=1), fsla.WriteFirst())
+        choice = fsla.TrainingStrategy(fsla.TokenFirst, fsla.TokenFirst, fsla.WriteFirst, max_tokens=4096, max_heads=1)
         layer = fsla.FSLA(routing, hidden_size=128, num_heads=2, d_v=64, execution=lambda _: choice).cuda().train()
         x = torch.randn(1, 4160, 128, device="cuda", dtype=torch.bfloat16, requires_grad=True)
         return TrainingCall(layer, x, torch.randn_like(x))
@@ -152,7 +153,7 @@ def test_replay_reinitializes_training_storage(phase, terms, split):
     with torch.cuda.stream(stream):
         call = _replay_fixture(terms)
         if split and terms == 4:
-            choice = fsla.TrainingStrategy(fsla.HeadFirst(max_tokens=window_of()), fsla.ReadFirst())
+            choice = fsla.TrainingStrategy(fsla.HeadFirst, fsla.TokenFirst, fsla.ReadFirst, max_tokens=window_of())
             call.layer.execution = lambda _: choice
         with _observe_execution() as executions:
             call.forward()
@@ -203,7 +204,7 @@ def test_retained_pullback_uses_only_requested_edges(monkeypatch, segments, edge
     read = fsla.RoutingTerm((fsla.tied(), fsla.softmax()))
     routing = fsla.Routing((5, 7), write, (read, read), bias=True)
     window = window_of()
-    choice = fsla.TrainingStrategy(fsla.HeadFirst(max_tokens=window), order())
+    choice = fsla.TrainingStrategy(fsla.HeadFirst, fsla.TokenFirst, order, max_tokens=window)
     layer = fsla.FSLA(routing, hidden_size=16, num_heads=3, d_v=5, execution=lambda _: choice).cuda().train()
     layer.requires_grad_(edges == "all")
     layer.o_proj.weight.requires_grad_(edges != "input")
@@ -242,11 +243,12 @@ def test_retained_pullback_uses_only_requested_edges(monkeypatch, segments, edge
 
 
 @pytest.mark.parametrize("forward", [fsla.HeadFirst, fsla.TokenFirst])
+@pytest.mark.parametrize("traversal", [fsla.HeadFirst, fsla.TokenFirst])
 @pytest.mark.parametrize("scan", [fsla.ReadFirst, fsla.WriteFirst])
-def test_training_peak_covers_requested_bytes_and_unique_workspace_storage(monkeypatch, forward, scan):
+def test_training_peak_covers_requested_bytes_and_unique_workspace_storage(monkeypatch, forward, traversal, scan):
     """Warm first. Measure actual allocations for a partial last range and short writer block."""
     window = window_of()
-    choice = fsla.TrainingStrategy(forward(max_heads=2, max_tokens=window), scan())
+    choice = fsla.TrainingStrategy(forward, traversal, scan, max_heads=2, max_tokens=window)
     term = fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax()))
     tied = fsla.RoutingTerm((fsla.tied(), fsla.softmax()))
     routing = fsla.Routing((16, 16), term, (tied, term), bias=True)
@@ -316,3 +318,39 @@ def test_output_weight_pullback_fits_budget_with_a_batch_pitched_cotangent():
     y, actual = run(dy)
     assert torch.cuda.memory_stats()["requested_bytes.all.peak"] - baseline <= budget
     assert y.shape == x.shape and torch.equal(actual, expected)
+
+
+def test_long_segmented_input_gradient_peak():
+    """Compare live tensor peaks for the selected traversal and its full FP32 input-gradient alternative."""
+    from dataclasses import replace
+
+    spec = by_name("layer-alt-entmax2-16x16x16x16-T1048576-w2048-h4-g2-s7401")
+    call = fixture(build(spec))
+    layer = call.layer
+    targets = tuple(call.targets().values())
+
+    def step():
+        y = call.forward()
+        return y, torch.autograd.grad(y, targets, call.dy, retain_graph=True)
+
+    with _observe_execution() as observed:
+        step()
+    (context, strategy, shape), = observed
+    assert strategy.backward is fsla.TokenFirst and shape.steps > 1
+
+    def peak(choice):
+        layer.execution = lambda _: choice
+        budget = fsla.working_memory_bytes(context, choice)
+        torch.cuda.synchronize()
+        before = torch.cuda.memory_stats()["requested_bytes.all.current"]
+        torch.cuda.reset_peak_memory_stats()
+        y, gradients = step()
+        torch.cuda.synchronize()
+        measured = torch.cuda.memory_stats()["requested_bytes.all.peak"] - before
+        assert measured <= budget, (choice, measured, budget)
+        assert gradients[0].shape == y.shape and gradients[0].dtype == torch.bfloat16
+        return measured
+
+    segmented = peak(strategy)
+    full = peak(replace(strategy, backward=fsla.HeadFirst, memory_budget_bytes=None))
+    assert segmented < full, (segmented, full)

@@ -139,7 +139,9 @@ def _plan(context, strategy, shape) -> dict:
     from fsla.execution.memory import working_memory_bytes
 
     return _ranges(shape.bounds(context.length), shape.blocks(context.batch, context.write_heads),
-                   type(strategy).__name__, dataclasses.asdict(strategy), working_memory_bytes(context, strategy))
+                   type(strategy).__name__,
+                   {key: value.__name__ if isinstance(value, type) else value
+                    for key, value in dataclasses.asdict(strategy).items()}, working_memory_bytes(context, strategy))
 
 
 def _ranges(bounds, blocks, strategy=None, limits=None, working_bytes=None) -> dict:

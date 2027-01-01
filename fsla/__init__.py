@@ -44,7 +44,7 @@ From 1.0 onward, breaking public API changes require a major version.
 | scaled blocks | `ScaledBlock` (a routing level-side's rows) | STABLE |
 | layer | `FSLA`, `LayerContinuation` | STABLE |
 | state | `dense_state(...)`, `FSLAState` | STABLE |
-| execution | `ExecutionContext`, `ExecutionStrategy`, `ForwardStrategy`, `BackwardStrategy`, `TrainingStrategy`,
+| execution | `ExecutionContext`, `ExecutionStrategy`, `ForwardStrategy`, `TraversalOrder`, `ScanOrder`, `TrainingStrategy`,
 `HeadFirst`, `TokenFirst`, `ReadFirst`, `WriteFirst`, `default_execution`,
 `InfeasibleStrategy`, `working_memory_bytes(context, strategy)`, `heads_for_full_grid`, `minimum_efficient_tokens`,
 `largest_fitting_tokens`, `maximize_tokens_within_budget`, `minimize_working_memory` | STABLE |
@@ -52,7 +52,7 @@ From 1.0 onward, breaking public API changes require a major version.
 | oracle | `naive_fsla` | STABLE signature, EXACT semantics — it is the definition |
 """
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 from typing import TYPE_CHECKING
 
@@ -85,7 +85,8 @@ _EXPORTS = {
     "tied": "fsla.routing.types",
     "ExecutionContext": "fsla.execution.context",
     "ExecutionStrategy": "fsla.execution.strategies",
-    "BackwardStrategy": "fsla.execution.strategies",
+    "TraversalOrder": "fsla.execution.strategies",
+    "ScanOrder": "fsla.execution.strategies",
     "ForwardStrategy": "fsla.execution.strategies",
     "ReadFirst": "fsla.execution.strategies",
     "TrainingStrategy": "fsla.execution.strategies",
@@ -113,14 +114,15 @@ if TYPE_CHECKING:
     )
     from fsla.execution.selectors import default_execution, maximize_tokens_within_budget, minimize_working_memory
     from fsla.execution.strategies import (
-        BackwardStrategy,
         ExecutionStrategy,
         ForwardStrategy,
         HeadFirst,
         InfeasibleStrategy,
         ReadFirst,
+        ScanOrder,
         TokenFirst,
         TrainingStrategy,
+        TraversalOrder,
         WriteFirst,
     )
     from fsla.layer import FSLA, LayerContinuation
@@ -173,10 +175,11 @@ __all__ = [
     # Prefill execution
     "ExecutionContext",
     "ExecutionStrategy",
-    "BackwardStrategy",
+    "ScanOrder",
     "ForwardStrategy",
     "ReadFirst",
     "TrainingStrategy",
+    "TraversalOrder",
     "WriteFirst",
     "working_memory_bytes",
     "HeadFirst",

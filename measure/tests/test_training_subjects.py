@@ -10,7 +10,7 @@ import torch
 from fsla_devtools.cells.streams import Stream
 
 from fsla.execution.prefill import select
-from fsla.execution.strategies import HeadFirst, TrainingStrategy, WriteFirst
+from fsla.execution.strategies import HeadFirst, TokenFirst, TrainingStrategy, WriteFirst
 from fsla.ops._ext import KernelNotBuilt
 from measure.cells import by_name
 from measure.forward_facts import prepare
@@ -29,7 +29,7 @@ class Layer(torch.nn.Module):
         self.events = []
 
     def execution(self, context):
-        return TrainingStrategy(HeadFirst(), WriteFirst())
+        return TrainingStrategy(HeadFirst, TokenFirst, WriteFirst)
 
     def forward(self, x):
         assert self.training and torch.is_grad_enabled() and x.requires_grad
@@ -57,6 +57,7 @@ def test_training_phase_stays_on_the_requested_graph(monkeypatch, phase):
     subject = SUBJECTS[f"layer_training_{phase}_stateless"]
     launch, info = prepare(subject, fx)
     assert layer.events == ["forward"]
+    assert info["backward_order"] == "TokenFirst"
     assert info["phase"] == phase and info["scan_order"] == "WriteFirst" and info["forward_order"] == "HeadFirst"
     assert info["working_memory_bytes"] == info["estimated_write_first_bytes"] == info["workspace_budget_bytes"] == 120
     assert info["retained_graph"] == (phase == "backward")
@@ -105,7 +106,7 @@ def test_ordinary_oracle_executes_once_and_records_the_public_choice():
         training.reference(call)
     actual = training.subject(call)
     assert layer.events == ["forward", "backward"]
-    assert call.selection[1] == TrainingStrategy(HeadFirst(), WriteFirst())
+    assert call.selection[1] == TrainingStrategy(HeadFirst, TokenFirst, WriteFirst)
     assert actual.keys() == {"output", "hidden_states", "scale"}
     assert torch.equal(actual["hidden_states"], 2 * call.data.dy)
 

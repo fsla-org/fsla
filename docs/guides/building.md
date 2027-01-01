@@ -234,7 +234,7 @@ For locally built candidates, start in the directory containing both wheels and 
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-v=0.3.0
+v=0.3.1
 base="https://github.com/fsla-org/fsla/releases/download/v$v"
 core="fsla-$v-py3-none-any.whl"
 plugin="fsla_cu13-$v-cp310-abi3-linux_x86_64.whl"

@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "Please cite the software version you ran. Cite the draft preprint separately for the method."
 type: software
 title: "FSLA: Factored Sparse Linear Attention kernels"
-version: "0.3.0"
+version: "0.3.1"
 authors:
   - family-names: Bottum
     given-names: Blake

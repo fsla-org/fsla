@@ -39,7 +39,11 @@ class TrainingPlan:
 
     @property
     def read_first(self):
-        return isinstance(self.strategy.backward, ReadFirst)
+        return self.strategy.scan is ReadFirst
+
+    @property
+    def token_first(self):
+        return self.shape.steps > 1 and self.strategy.backward is TokenFirst
 
     @property
     def order(self):
@@ -118,7 +122,7 @@ def _forward(node, plan, x, weights):
             slots[block, bounds] = rows, slice(len(saved), len(saved) + len(planes))
             saved.extend(planes)
 
-    if isinstance(plan.strategy.forward, TokenFirst):
+    if plan.strategy.forward is TokenFirst:
         state = _state(plan, batch, heads, x.device)
         for bounds in ranges:
             for block in blocks:
@@ -137,58 +141,78 @@ def _forward(node, plan, x, weights):
     return vectors
 
 
-def _backward_block(node, tensors, block, dy, dx, weights, dweights):
-    plan = node.plan
-    layout = plan.routing.layout()
-    x = tensors[0]
-    ranges = plan.shape.bounds(x.shape[1])
+def _boundary(plan, block, ascending, x):
     batch = block.batch[1] - block.batch[0]
     heads = block.heads[1] - block.heads[0]
+    if ascending:
+        return _state(plan, batch, heads, x.device)
+    leaves = prod(plan.routing.topology.padded_widths)
+    return x.new_zeros((batch, heads, leaves, plan.channels + 1), dtype=torch.float32)
+
+
+def _backward_visit(node, tensors, block, bounds, dy, dx, weights, dweights, pending, boundary, first):
+    """One visit owns its seeds. Only the opening scan's destinations survive to the closing visit."""
+    plan = node.plan
+    indices = _segment(block, bounds)
+    b, t, h = indices
+    rows, selection = node.slots[block, bounds]
+    made, num, den = _restore(plan.routing.layout(), rows, tensors[selection])
+    length = t.stop - t.start
+    saved = SavedAttention(made, num, den, plan.order, plan.logical_channels, length)
+    key = (b.stop - b.start, h.stop - h.start, t.start)
+    visit = plan.visits[(*key, first)]
+
+    if boundary is None:
+        closing = plan.visits[(*key, False)]
+        gradients = prefill_backward(saved, dy[indices], read_first=plan.read_first, visits=(visit, closing))
+        visit = closing
+    else:
+        ascending = first == plan.read_first
+        seeds, local = _seeds(saved, dy[indices], True, finish=not first, allocation=visit.readout)
+        current = _scan(saved, seeds, length, ascending, boundary, visit.scan)
+        del seeds
+        if first:
+            pending[block, bounds] = current
+            return
+        previous = pending.pop((block, bounds))
+        dr, write = (current, previous) if ascending else (previous, current)
+        gradients = _finish(saved, local, length, dr, write, True, visit.intra)
+        del local, current, previous, dr, write
+
     part = block_weights(weights, block, plan.channels)
     part_grads = _weight_views(dweights, block, plan.channels)
+    produce_prefill_backward(tensors[0][b, t], plan.routing, part, made, *gradients,
+                             edges=plan.edges, accumulators=(dx, part_grads), allocation=visit.producer)
+
+
+def _backward_group(node, tensors, blocks, ranges, dy, dx, weights, dweights):
+    """Walk one head block or all blocks together. Each scan owns a separate boundary per block."""
+    plan = node.plan
+    x = tensors[0]
     pending = {}
     split = len(ranges) > 1
-
+    segmented_dx = plan.token_first and node.needs_input_grad[0]
     for first, ascending in ((True, plan.read_first), (False, not plan.read_first)):
-        boundary = None
-        if split:
-            if ascending:
-                boundary = _state(plan, batch, heads, x.device)
-            else:
-                leaves = prod(plan.routing.topology.padded_widths)
-                boundary = x.new_zeros((batch, heads, leaves, plan.channels + 1), dtype=torch.float32)
-        for bounds in (ranges if ascending else reversed(ranges)):
-            indices = _segment(block, bounds)
-            rows, selection = node.slots[block, bounds]
-            made, num, den = _restore(layout, rows, tensors[selection])
-            length = bounds[1] - bounds[0]
-            saved = SavedAttention(made, num, den, plan.order, plan.logical_channels, length)
-            visit = plan.visits[batch, heads, bounds[0], first]
-            if split:
-                seeds, local = _seeds(saved, dy[indices], True, finish=not first, allocation=visit.readout)
-                if first:
-                    pending[bounds] = _scan(saved, seeds, length, ascending, boundary, visit.scan)
-                    del seeds
-                    continue
-                current = _scan(saved, seeds, length, ascending, boundary, visit.scan)
-                previous = pending.pop(bounds)
-                dr, write = (current, previous) if ascending else (previous, current)
-                del seeds
-                gradients = _finish(saved, local, length, dr, write, True, visit.intra)
-                del local, current, previous, dr, write
-            else:
-                closing = plan.visits[batch, heads, bounds[0], False]
-                gradients = prefill_backward(saved, dy[indices], read_first=plan.read_first, visits=(visit, closing))
-                visit = closing
+        states = {block: _boundary(plan, block, ascending, x) if split else None for block in blocks}
+        if segmented_dx and not first:
+            dx = x.new_empty(x.shape)
 
-            hidden = x[indices[:2]]
-            dh = None if dx is None else dx[indices[:2]]
-            produce_prefill_backward(hidden, plan.routing, part, made, *gradients,
-                                     edges=plan.edges, accumulators=(dh, part_grads), allocation=visit.producer)
-            del gradients, dh
-        del boundary
+        for bounds in (ranges if ascending else reversed(ranges)):
+            start, stop = bounds
+            if segmented_dx and not first:
+                local = x.new_zeros((x.shape[0], stop - start, x.shape[2]), dtype=torch.float32)
+            else:
+                local = None if dx is None else dx[:, start:stop]
+            for block in blocks:
+                _backward_visit(node, tensors, block, bounds, dy, None if local is None else local[slice(*block.batch)],
+                                weights, dweights, pending, states[block], first)
+            if segmented_dx and not first:
+                dx[:, start:stop].copy_(local)
+            del local
+        del states
         if not split:
             break
+    return dx
 
 
 def _weight_views(weights, block, width):
@@ -212,12 +236,19 @@ class TrainingPrefill(torch.autograd.Function):
         tensors = ctx.saved_tensors
         x, route_W, route_bias, gain_bias, v_W = tensors[:5]
         weights = ProducerWeights(route_W, route_bias, gain_bias, v_W)
-        outputs = [t.new_zeros(t.shape, dtype=torch.float32) if t is not None and requested else None
-                   for t, requested in zip(tensors[:5], ctx.needs_input_grad[:5], strict=True)]
-        dx, *parameters = outputs
+        parameters = [t.new_zeros(t.shape, dtype=torch.float32) if t is not None and requested else None
+                      for t, requested in zip(tensors[1:5], ctx.needs_input_grad[1:5], strict=True)]
         dweights = ProducerWeights(*parameters)
-        for block in ctx.plan.shape.blocks(x.shape[0], route_W.shape[0]):
-            _backward_block(ctx, tensors, block, dy, dx, weights, dweights)
+        plan = ctx.plan
+        ranges = plan.shape.bounds(x.shape[1])
+        blocks = plan.shape.blocks(x.shape[0], route_W.shape[0])
+        dx = None
+        if ctx.needs_input_grad[0] and not plan.token_first:
+            dx = x.new_zeros(x.shape, dtype=torch.float32)
+        groups = (blocks,) if plan.token_first else ((block,) for block in blocks)
+        for group in groups:
+            dx = _backward_group(ctx, tensors, group, ranges, dy, dx, weights, dweights)
+        outputs = (dx, *parameters)
         return (*(None if g is None else g.to(t.dtype) for g, t in zip(outputs, tensors[:5], strict=True)), None)
 
 
@@ -234,11 +265,11 @@ def train_prefill(layer, context, x) -> torch.Tensor:
         raise TypeError("training requires BF16 projection weights")
     if any(t is not None and t.dtype != torch.float32 for t in (weights.route_bias, weights.gain_bias)):
         raise TypeError("training requires FP32 biases")
-    requested = [t for i, t in enumerate(inputs) if edges & (1 << i)]
+    requested = [t for i, t in enumerate(inputs[1:], 1) if edges & (1 << i)]
     storage = TrainingStorage(
         layout=layer.routing.layout(), edges=edges,
-        accumulation=4 * sum(t.numel() for t in requested),
-        returned=sum(t.nbytes for t in requested if t.dtype != torch.float32),
+        parameter_accumulation=4 * sum(t.numel() for t in requested),
+        parameter_casts=sum(t.nbytes for t in requested if t.dtype != torch.float32),
         output_weight=layer.o_proj.weight.nbytes if context.output == "full" and torch.is_grad_enabled()
         and layer.o_proj.weight.requires_grad else 0)
     context = replace(context, training=storage)

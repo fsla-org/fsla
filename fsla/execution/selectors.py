@@ -100,6 +100,6 @@ def maximize_tokens_within_budget(memory_budget_bytes: int, *, min_tokens: int =
 def default_execution(context: ExecutionContext) -> ExecutionStrategy:
     """Minimize working bytes at the carry and intra grid targets for this device."""
     if context.window < 1:
-        return HeadFirst() if context.training is None else TrainingStrategy(HeadFirst(), ReadFirst())
+        return HeadFirst() if context.training is None else TrainingStrategy(HeadFirst, HeadFirst, ReadFirst)
     heads, tokens = _grid_limits(context)
     return minimize_working_memory(min_tokens=tokens, min_heads=heads)(context)

@@ -54,24 +54,31 @@ class WriteFirst:
 
 
 ForwardStrategy = HeadFirst | TokenFirst
-BackwardStrategy = ReadFirst | WriteFirst
+TraversalOrder = type[HeadFirst] | type[TokenFirst]
+ScanOrder = type[ReadFirst] | type[WriteFirst]
 
 
 @dataclass(frozen=True, slots=True)
 class TrainingStrategy:
-    """One segmentation and two traversal orders. An omitted budget uses this geometry's minimum peak."""
+    """Shared geometry with independent traversal orders and a first scan. Pass the order classes directly."""
 
-    forward: ForwardStrategy
-    backward: BackwardStrategy
+    forward: TraversalOrder
+    backward: TraversalOrder
+    scan: ScanOrder
+    max_heads: int | None = field(default=None, kw_only=True)
+    max_tokens: int | None = field(default=None, kw_only=True)
     memory_budget_bytes: int | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
-        if self.memory_budget_bytes is not None:
-            _positive("memory_budget_bytes", self.memory_budget_bytes)
-        if type(self.forward) not in (HeadFirst, TokenFirst):
-            raise TypeError("forward must be HeadFirst or TokenFirst")
-        if type(self.backward) not in (ReadFirst, WriteFirst):
-            raise TypeError("backward must be ReadFirst or WriteFirst")
+        for name in ("max_heads", "max_tokens", "memory_budget_bytes"):
+            value = getattr(self, name)
+            if value is not None:
+                _positive(name, value)
+        for name in ("forward", "backward"):
+            if getattr(self, name) not in (HeadFirst, TokenFirst):
+                raise TypeError(f"{name} must be HeadFirst or TokenFirst")
+        if self.scan not in (ReadFirst, WriteFirst):
+            raise TypeError("scan must be ReadFirst or WriteFirst")
 
 
 ExecutionStrategy = ForwardStrategy | TrainingStrategy
