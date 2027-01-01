@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 import torch
 from fsla_devtools.compare import Cell, assert_slots_close
-from fsla_devtools.timing.stopwatch import Replay
+from fsla_devtools.timing.stopwatch import Replay, configuration_stream
 
 import fsla
 from fsla.ops.carry import carry
@@ -106,6 +107,13 @@ def test_only_layer_decode_requests_dependent_launch(monkeypatch):
     assert requested == [False, True, True]
 
 
+@pytest.fixture(params=[False, True], ids=["plain", "stopwatch"])
+def timed(request):
+    """Keep setup, capture, replay and checks on the stopwatch worker's stream."""
+    with configuration_stream() if request.param else nullcontext():
+        yield request.param
+
+
 @production_allocations()
 def _capture(call, reset, timed):
     if timed:
@@ -170,7 +178,6 @@ def test_projection_graph_keeps_strided_batches_and_writes_only_logical_rows():
 @pytest.mark.cuda
 @pytest.mark.parametrize("scope", ["op", "projected", "layer"])
 @pytest.mark.parametrize(("width", "sparse"), [(45, True), (64, False), (71, True), (101, False), (128, True)])
-@pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
 @torch.no_grad()
 def test_decode_graph(scope, width, sparse, timed, evidence):
     layer, tokens = _fixture(width, sparse, "cuda")
@@ -232,7 +239,6 @@ def test_decode_graph(scope, width, sparse, timed, evidence):
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
 @torch.no_grad()
 def test_carry_state_graph(timed, evidence):
     layer, tokens = _fixture(64, False, "cuda")
@@ -294,7 +300,6 @@ def test_public_step_after_producer_is_an_ordinary_launch(intervening):
     ("layer", fsla.HeadFirst), ("layer", fsla.TokenFirst),
 ])
 @pytest.mark.parametrize("mode", ["stateless", "retaining", "continued"])
-@pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
 @torch.no_grad()
 def test_prefill_graph(scope, order, mode, timed, evidence):
     """Both orders split heads and tokens. The op consumes a single ready bundle."""
@@ -415,7 +420,6 @@ def test_diagnostic_cases_name_registered_subjects():
     pytest.param(arm, name, visits, id=arm)
     for arm, name, visits in _SUBJECTS
 ])
-@pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
 @torch.no_grad()
 def test_registered_launch_graph(arm, name, visits, timed, evidence):
     """Capture each real builder's launch with its prepared storage. Per-kernel oracle tests grade the numbers."""
