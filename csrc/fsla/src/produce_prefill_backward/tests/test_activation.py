@@ -8,7 +8,7 @@ from fsla.operands.masks import PREFILL, Masks, pack_tokens, unpack_tokens
 from fsla.ops.produce import Produced, _bundle, _routing
 from fsla.routing.producer import Routing, RoutingTerm
 from fsla.routing.types import entmax, softmax, tied
-from tests.oracle.stored_vjp import saved_vjp
+from tests.oracle.stored_vjp import fp32_gamma, saved_vjp
 
 
 def _cases():
@@ -205,6 +205,34 @@ def _accumulate(partials, initial):
     for i, tile in enumerate(partials.transpose(1, 2).flatten(0, 1)):
         slots[i % 4] += tile
     return initial + ((slots[0] + slots[2]) + (slots[1] + slots[3]))
+
+
+def _check_published(actual, expected, error):
+    """Round the endpoints once. Slots in a single BF16 bin still require bitwise agreement."""
+    lower = (expected - error).bfloat16()
+    upper = (expected + error).bfloat16()
+    outside = (actual < lower) | (actual > upper) | ~actual.isfinite()
+    assert not outside.any(), f"{outside.sum().item()} BF16 gradients outside the FP32 rounding interval"
+
+
+def _bias_interval(expected, error, initial):
+    tiles = expected.shape[0] * (expected.shape[1] // 64)
+    # Use the producer oracle's tile and finish bound, including the existing destination.
+    magnitude = (expected.abs() + error).sum((0, 1))
+    rounding = torch.where(magnitude != 0, fp32_gamma(64 + tiles + 4) * (magnitude + abs(initial)), 0.)
+    return expected.sum((0, 1)) + initial, error.sum((0, 1)) + rounding
+
+
+def test_publication_interval_keeps_exact_zeros_and_unambiguous_roundings():
+    expected = torch.tensor([0., 0., 1.], dtype=torch.float64)
+    error = torch.tensor([0., 2.0 ** -22, 2.0 ** -22], dtype=torch.float64)
+    actual = torch.tensor([0., 2.0 ** -23, 1.], dtype=torch.bfloat16)
+    _check_published(actual, expected, error)
+    for index, bad in enumerate((2.0 ** -23, 2.0 ** -21, 1. + 2.0 ** -7)):
+        wrong = actual.clone()
+        wrong[index] = bad
+        with pytest.raises(AssertionError, match="1 BF16 gradients"):
+            _check_published(wrong, expected, error)
 
 
 def test_softmax_normalizes_surviving_digits_without_changing_gain_derivative():
