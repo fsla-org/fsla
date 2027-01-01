@@ -70,6 +70,24 @@ finite FP32 seed that rounds to infinity in BF16. Both exact read derivatives ar
 finite. The conversion uses ordinary rounding without saturation. Error bounds
 for normal finite arithmetic do not cover this range failure.
 
+### Decode precision and range
+
+A read-only leaf uses the high 16 bits of each signed 24-bit mantissa and its shared
+exponent. This saves a low-byte load. A leaf being updated uses the full stored mantissa.
+The two paths can differ by more than a final BF16 rounding step, especially when
+channels in one 32-channel group have very different magnitudes.
+
+For example, store (65,536, 1, −1) in the same group with unit mass. A subsequent
+read of that leaf while writing elsewhere can yield (65,536, 0, −4) in BF16.
+Using all stored bits before division gives approximately (65,535.34, 0.99999, −0.99999)
+in FP64. The read-only path can exceed the ordinary output tolerance in this case.
+It leaves the stored page intact.
+
+Decode adds read coefficients before multiplying by the state. Two coefficients
+of 2¹²⁷ on one leaf overflow the FP32 sum even when multiplying by a state value
+of 2⁻¹⁶ would make the exact final product finite. The coefficient sum itself must
+stay in range.
+
 ## Why
 
 Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".

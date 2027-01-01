@@ -442,9 +442,9 @@ def test_sliced_hidden_states_match_packed_steps_and_continuation(monkeypatch, o
     assert tail_rows == batch * (length - window)
 
 
-@pytest.mark.parametrize("heads", [1, None])
+@pytest.mark.parametrize("operation,heads", [("prefill", 1), ("prefill", None), ("clone", None), ("materialize", None)])
 @torch.no_grad()
-def test_prefill_handoff_protects_state_backing(monkeypatch, heads):
+def test_stream_handoff_protects_state_backing(monkeypatch, operation, heads):
     """Dropping a continuation on another stream protects both the plane and views of it."""
     from tests.integration.stream_discipline import allocator_pressure
 
@@ -454,7 +454,14 @@ def test_prefill_handoff_protects_state_backing(monkeypatch, heads):
     x = torch.randn(2, 65, 64, device="cuda", dtype=torch.bfloat16)
     state = layer.new_state(2, x.device)
     layer(x, fsla.LayerContinuation(state))
-    expected, _ = layer(x, fsla.LayerContinuation(state.clone()))
+    def read(source):
+        if operation == "clone":
+            return source.clone()._plane
+        if operation == "materialize":
+            return source.materialize()
+        return layer(x, fsla.LayerContinuation(source))[0]
+
+    expected = read(state.clone())
     base = state._plane.untyped_storage().data_ptr()
     recorded = []
     record = torch.Tensor.record_stream
@@ -469,12 +476,15 @@ def test_prefill_handoff_protects_state_backing(monkeypatch, heads):
     reader.wait_stream(torch.cuda.current_stream())
     with torch.cuda.stream(reader):
         torch.cuda._sleep(5_000_000)
-        actual = layer(x, fsla.LayerContinuation(state))[0]
+        actual = read(state)
     del state
     allocator_pressure()
     torch.cuda.current_stream().wait_stream(reader)
     assert reader in recorded
-    torch.testing.assert_close(actual, expected)
+    if operation == "prefill":
+        torch.testing.assert_close(actual, expected)
+    else:
+        assert bytes_equal(actual, expected)
 
 
 def _check_continued_readout(routes, values, before, packed, sliced):

@@ -92,7 +92,11 @@ class FSLA(nn.Module):
         else:
             self.register_parameter("route_bias", None)
         gain_bias = 0.0 if routing.gain_bias_init is None else init_side_gain_bias(routing.gain_bias_init)
-        self.gain_bias = nn.Parameter(torch.full((num_heads, routing.gain_columns), gain_bias, dtype=torch.float32))
+        gains = torch.full((num_heads, routing.gain_columns), gain_bias, dtype=torch.float32)
+        if routing.gain_columns:
+            self.gain_bias = nn.Parameter(gains)
+        else:
+            self.register_buffer("gain_bias", gains)
         self.v_proj = Projection(hidden_size, num_heads, d_v, self.op_d_v, value=True)
         self.o_proj = Projection(hidden_size, num_heads, d_v, self.op_d_v, value=False)
 
@@ -120,6 +124,8 @@ class FSLA(nn.Module):
             for name in ("route_W", "route_bias", "gain_bias"):
                 parameter, source = getattr(self, name), state_dict.get(prefix + name)
                 if parameter is not None and isinstance(source, torch.Tensor):
+                    if name == "gain_bias" and not self.routing.gain_columns:
+                        source = source.detach()
                     state_dict[prefix + name] = assigned_weight(source, parameter.dtype)
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
 

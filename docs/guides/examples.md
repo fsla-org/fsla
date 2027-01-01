@@ -46,8 +46,9 @@ a BF16 tensor of the same shape and a `fsla.LayerContinuation`.
 - Start each independent batch with a new state. Keep the same sequence order across calls.
   The prompt and its multi-token extension use prefill. One token with a live state uses decode.
 - To branch from a shared prefix, wrap `state.clone()` in a new continuation **before** advancing either
-  branch. Two wrappers around the same state still share all updates. Order consecutive writes on the
-  same stream or provide the necessary stream dependencies.
+  branch. Two wrappers around the same state still share all updates. Order reads and writes on the
+  same stream or supply stream dependencies. A writer must wait for outstanding clones and
+  materializations. Their reads keep the source allocation alive until the copies finish.
 - Omitting the continuation requests stateless prefill. For a stateful call, a planning rejection
   leaves the state unchanged. A failed launch or a delayed CUDA error can leave a partial update.
   Discard every alias or restore a known good clone before retrying. See the

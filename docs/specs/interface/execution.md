@@ -135,8 +135,10 @@ They select the smaller peak
 with ascending first on a tie. Freeze that choice before production. Apply the ordinary
 strategy objective to those peaks. Search legal window cuts explicitly for training since
 the location and size of the tail can change the larger overlap. Include returned gradients
-and output storage. Existing
-caller tensors and gradients, optimizer state and allocator overhead are separate.
+and output storage. During full output projection backward, reserve one additional result-sized
+BF16 tensor for a packed incoming gradient. A batch slice can require this copy when linear
+backward flattens the batch and token dimensions. Release it before pricing the attention pullback.
+Existing caller tensors and gradients, optimizer state and allocator overhead are separate.
 
 Each candidate uses the same host-only backward workspace queries as the binders,
 including the final writer block and token remainder. Count the entire backing allocation

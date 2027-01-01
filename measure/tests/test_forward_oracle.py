@@ -476,9 +476,9 @@ def test_production_prefill_timing_paths(case, terms):
 
 @pytest.mark.cuda
 @pytest.mark.parametrize("draw", [
-    "layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-s7401",
-    "layer-alt-entmax2-32x32x32x32-T65536-w2048-q4-h4-s7401",
-    "layer-alt-entmax2-16x16x16x16-T1048576-w2048-q4-h4-s7401",
+    "layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-g2-s7401",
+    "layer-alt-entmax2-32x32x32x32-T65536-w2048-q4-h4-g2-s7401",
+    "layer-alt-entmax2-16x16x16x16-T1048576-w2048-q4-h4-g2-s7401",
 ])
 def test_default_policy_on_benchmark_shapes(draw, capsys):
     """Check the matcher’s storage estimates without allocating the full prompt."""

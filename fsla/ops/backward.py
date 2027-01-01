@@ -118,10 +118,17 @@ class Visit:
     producer: Workspace | None
 
 
+class GeometryTooLarge(ValueError):
+    """A valid backward problem exceeds a native limit for this block."""
+
+
 def _workspace(name, desc, *geometry, allowance=None):
     """The planner and all binders share this host-only ABI. Missing implementations must refuse."""
     query = getattr(extension(), name + "_bytes")
-    return Workspace(*query(desc.device, *geometry, list(desc.words), allowance))
+    sizes = query(desc.device, *geometry, list(desc.words), allowance)
+    if allowance is None and name == "produce_prefill_backward" and sizes == []:
+        raise GeometryTooLarge("the producer backward block exceeds native limits")
+    return Workspace(*sizes)
 
 
 def _request(name, desc, *geometry):

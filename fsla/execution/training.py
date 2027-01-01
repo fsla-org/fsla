@@ -224,8 +224,7 @@ class TrainingPrefill(torch.autograd.Function):
 def train_prefill(layer, context, x) -> torch.Tensor:
     """Validate the plan once. Only the projection outside the node records normal PyTorch ops."""
     weights = layer._weights(x)
-    gain = weights.gain_bias
-    inputs = (x, weights.route_W, weights.route_bias, gain if gain.numel() else gain.detach(), weights.v_W)
+    inputs = (x, weights.route_W, weights.route_bias, weights.gain_bias, weights.v_W)
     edges = backward.edge_mask(*(t if t is not None and t.requires_grad and torch.is_grad_enabled() else None
                                  for t in inputs))
     for tensor in inputs[1:]:

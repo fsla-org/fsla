@@ -454,3 +454,52 @@ def test_selected_carry_buffers_are_fresh_and_not_repriced(monkeypatch):
         for spec, buf in zip(allocation, buffers, strict=True):
             spec.check(buf, made.values.device)
             assert buf.untyped_storage().nbytes() == spec.reserved
+
+
+def test_output_weight_only_budget_reserves_strided_cotangent_pack(monkeypatch):
+    from fsla.execution.context import TrainingStorage
+
+    term = fsla.RoutingTerm((fsla.softmax(),))
+    layer = fsla.FSLA(fsla.Routing((16,), term, (term,)), hidden_size=2048, num_heads=1, d_v=8)
+    x = torch.empty(2, 64, 2048, dtype=torch.bfloat16)
+    weight = layer.o_proj.weight
+    c = replace(context_of(layer, x, stateful=False, output="full"), window=64,
+                training=TrainingStorage(layer.routing.layout(), 0, 0, 0, weight.nbytes))
+    monkeypatch.setattr(memory, "step_bytes", lambda *_: (256, 8192))
+    choice = fsla.TrainingStrategy(fsla.HeadFirst(), fsla.ReadFirst())
+    peak = 2 * 64 * 8 * 2 + 2 * x.nbytes + weight.nbytes
+    assert fsla.working_memory_bytes(c, choice) == peak
+    assert fsla.minimize_working_memory(min_tokens=64, min_heads=1)(c).memory_budget_bytes == peak
+    with pytest.raises(fsla.InfeasibleStrategy):
+        fsla.working_memory_bytes(c, replace(choice, memory_budget_bytes=peak - 1))
+
+
+def test_training_search_reduces_the_block_only_for_native_geometry_refusals(monkeypatch):
+    from fsla.execution.context import TrainingStorage
+
+    layer = _layer()
+    x = torch.empty(1, 64, 16, dtype=torch.bfloat16)
+    c = replace(context_of(layer, x, stateful=False, output="full"), device=torch.device("cuda:0"), window=64,
+                training=TrainingStorage(layer.routing.layout(), 1, 4 * x.numel(), x.nbytes, 0))
+    monkeypatch.setattr(memory, "step_bytes", lambda *_: (128, 65536))
+    desc = SimpleNamespace(device=0, words=())
+    native = SimpleNamespace(produce_prefill_backward_bytes=lambda *_: [])
+    monkeypatch.setattr(backward, "extension", lambda: native)
+
+    def query(layout, masked, batch, heads, *args):
+        if heads == c.write_heads:
+            backward._workspace("produce_prefill_backward", desc)
+        return _requirements()
+
+    monkeypatch.setattr(backward, "workspace_for", query)
+    choose = fsla.maximize_tokens_within_budget(2**25)
+    assert choose(c).forward.max_heads == c.write_heads - 1
+    with pytest.raises(fsla.InfeasibleStrategy):
+        fsla.maximize_tokens_within_budget(2**25, min_heads=c.write_heads)(c)
+
+    def unsupported(*args):
+        raise KernelNotBuilt("missing implementation")
+
+    native.produce_prefill_backward_bytes = unsupported
+    with pytest.raises(KernelNotBuilt):
+        choose(c)
