@@ -39,6 +39,7 @@ struct Call {
   produce::Routing routing;
   I64 batch, heads, terms, levels, hidden, channels, tokens, logical, edges;
   WorkspacePlan::Geometry geometry;
+  bool representable;
 };
 
 Call select_call(int device, const std::vector<I64>& widths, const std::vector<I64>& codes,
@@ -63,15 +64,19 @@ Call select_call(int device, const std::vector<I64>& widths, const std::vector<I
   const I64 widest = produce::aligned(*std::max_element(widths.begin(), widths.end()));
   const auto panel =
       PanelLayout::of(batch, tokens, heads, routing.routing, routing.gain_count, edges);
-  STD_TORCH_CHECK(
-      batch > 0 && batch * heads * terms == count && tokens == Layout::tiled_tokens(logical)
-          && batch <= INT32_MAX / tokens && Layout::valid_hidden(hidden)
-          && channels % Layout::kColumnGranule == 0
-          && Layout::planes_fit(writers, terms, tokens, widest, channels, routing.gain_count)
-          && count <= UINT32_MAX / tokens && writers <= UINT32_MAX / tokens / (terms + 1)
-          && WorkspacePlan::ceil(heads, bw::kGridYZ) <= bw::kGridYZ / Layout::kMaxRows
-          && columns <= INT32_MAX - Layout::kStageK && values <= INT32_MAX - Layout::kStageK,
-      "producer backward geometry exceeds its padded layout or index range");
+  STD_TORCH_CHECK(batch > 0 && batch * heads * terms == count
+                      && tokens == Layout::tiled_tokens(logical) && Layout::valid_hidden(hidden)
+                      && channels % Layout::kColumnGranule == 0,
+                  "producer backward requires its declared padded layout");
+  const bool representable =
+      batch <= INT32_MAX / tokens && Layout::hidden_stride_fits(logical, hidden)
+      && (!(edges & PanelLayout::kHidden)
+          || (Layout::hidden_stride_fits(columns, hidden)
+              && Layout::hidden_stride_fits(values, hidden)))
+      && Layout::planes_fit(writers, terms, tokens, widest, channels, routing.gain_count)
+      && count <= UINT32_MAX / tokens && writers <= UINT32_MAX / tokens / (terms + 1)
+      && WorkspacePlan::ceil(heads, bw::kGridYZ) <= bw::kGridYZ / Layout::kMaxRows
+      && columns <= INT32_MAX - Layout::kStageK && values <= INT32_MAX - Layout::kStageK;
   const I64 sms = plan::device_facts(device).sms;
   return {routing,
           batch,
@@ -83,7 +88,8 @@ Call select_call(int device, const std::vector<I64>& widths, const std::vector<I
           tokens,
           logical,
           edges,
-          {panel, hidden, columns, values, sms, edges}};
+          {panel, hidden, columns, values, sms, edges},
+          representable};
 }
 
 struct Ranges {
@@ -162,7 +168,8 @@ Launch projection(const Call& call, const WorkspacePlan& plan, PanelLayout::Rang
                    static_cast<unsigned>(value_pitch)};
   }
   const RowDivisor sequence = RowDivisor::of(call.tokens);
-  const RowDivisor columns = RowDivisor::of(WorkspacePlan::ceil(call.hidden, Layout::kBlockTokens));
+  const auto grid = WorkspacePlan::grid(call.geometry);
+  const RowDivisor columns = RowDivisor::of(grid.columns);
   if (dx) {
     map(h.z, scratch, pitch, rows, Layout::kBlockTokens);
     map(h.route, route.const_data_ptr(), call.hidden, route_rows, Layout::kStageK);
@@ -181,9 +188,7 @@ Launch projection(const Call& call, const WorkspacePlan& plan, PanelLayout::Rang
     h.values = values;
     h.route_stages = Layout::stages(route_rows);
     h.value_stages = Layout::stages(values);
-    const I64 blocks = columns.size * WorkspacePlan::ceil(rows, Layout::kBlockTokens);
-    STD_TORCH_CHECK(blocks <= INT32_MAX, "producer backward hidden grid exceeds CUDA x limit");
-    launch.hidden_blocks = blocks;
+    launch.hidden_blocks = grid.hidden(range.count);
   }
   if (dr || dw) {
     if (dr) map(w.z, scratch, pitch, rows, Layout::kStageK);
@@ -207,18 +212,15 @@ Launch projection(const Call& call, const WorkspacePlan& plan, PanelLayout::Rang
     w.values = values;
     w.sequence_tiles = RowDivisor::of(call.tokens / Layout::kRowTokens);
     w.columns = columns;
-    w.route_tiles = dr ? WorkspacePlan::ceil(route_rows, Layout::kBlockTokens) : 0;
-    const I64 value_tiles = dw ? WorkspacePlan::ceil(values, Layout::kBlockTokens) : 0;
+    w.route_tiles = grid.routes;
+    const I64 value_tiles = grid.values;
     w.routing_tiles = RowDivisor::of(w.route_tiles ? w.route_tiles : 1);
     w.value_tiles = RowDivisor::of(value_tiles ? value_tiles : 1);
     w.slice_tiles = w.tiles / w.slices;
     w.extra_tiles = w.tiles % w.slices;
     w.route_slice_tiles = w.tiles / w.route_slices;
     w.route_extra_tiles = w.tiles % w.route_slices;
-    const I64 blocks =
-        columns.size * (I64{w.route_tiles} * w.route_slices + value_tiles * w.slices);
-    STD_TORCH_CHECK(blocks <= INT32_MAX, "producer backward weight grid exceeds CUDA x limit");
-    launch.weight_blocks = blocks;
+    launch.weight_blocks = grid.weights(w.route_slices, w.slices);
   }
   return launch;
 }
@@ -237,6 +239,13 @@ std::vector<I64> bytes(I64 device, std::vector<I64> widths, std::vector<I64> cod
                        std::optional<I64> allowance) {
   STD_TORCH_CHECK(device >= 0 && device <= INT32_MAX, "invalid producer backward device");
   const auto call = select_call(device, widths, codes, gain_slots, descriptor);
+  const auto minimum =
+      call.representable ? WorkspacePlan::select(call.geometry, std::nullopt) : std::nullopt;
+  if (!allowance) {
+    if (!minimum) return {};
+    return {minimum->payload, minimum->alignment};
+  }
+  STD_TORCH_CHECK(minimum, "producer backward geometry exceeds its launch limits");
   const auto selected = WorkspacePlan::select(call.geometry, allowance);
   STD_TORCH_CHECK(selected, "producer backward workspace allowance below minimum");
   return {selected->payload, selected->alignment};
@@ -254,6 +263,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   const auto device = check_arch_table(x, "producer backward x");
   const DeviceGuard guard(device);
   const auto call = select_call(device, widths, codes, gain_slots, descriptor);
+  STD_TORCH_CHECK(call.representable, "producer backward geometry exceeds its index range");
   const auto& geometry = call.geometry;
   const auto& routing = call.routing;
   const auto [batch, heads, terms, levels] =

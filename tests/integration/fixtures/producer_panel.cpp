@@ -45,10 +45,31 @@ bool workspace_roundtrip() {
         }
   return true;
 }
+
+bool grid_limits() {
+  constexpr auto route = PanelLayout::kRouteWeights;
+  constexpr auto hidden = PanelLayout::kHidden;
+  constexpr auto value = WorkspacePlan::kValueWeights;
+  constexpr WorkspacePlan::Geometry too_many_weights{
+      {1, 65536, 0}, 1 << 30, 65536, 1024, 148, route};
+  if (WorkspacePlan::select(too_many_weights, std::nullopt)) return false;
+
+  constexpr WorkspacePlan::Geometry many_hidden{
+      {300, 16, 0}, INT32_MAX - 7, 16, 8, 148, hidden};
+  const auto panel = WorkspacePlan::select(many_hidden, INT64_MAX);
+  if (!panel || panel->schedule.panels <= 1
+      || WorkspacePlan::grid(many_hidden).hidden(panel->schedule.capacity()) > INT32_MAX
+      || !WorkspacePlan::recover(many_hidden, panel->payload, panel->alignment))
+    return false;
+
+  constexpr WorkspacePlan::Geometry huge_finish{{16, 0, 0}, 1 << 24, 16, 32768, 1 << 28, value};
+  const auto weights = WorkspacePlan::select(huge_finish, INT64_MAX);
+  return weights && weights->value_slices == 1 && weights->payload == 0;
+}
 }  // namespace
 
 int main() {
-  if (!workspace_roundtrip()) return 1;
+  if (!workspace_roundtrip() || !grid_limits()) return 1;
   using Layout = fsla::produce_prefill_backward::PanelLayout;
   std::int64_t batch, tokens, heads, routed, gains, edges, limit;
   while (std::cin >> batch >> tokens >> heads >> routed >> gains >> edges >> limit) {

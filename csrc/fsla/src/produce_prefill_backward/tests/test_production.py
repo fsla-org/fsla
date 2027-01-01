@@ -8,11 +8,31 @@ from fsla_devtools.compare import assert_slots_close
 import fsla
 from csrc.fsla.src.produce_prefill_backward.tests.oracle_pair import produce_prefill_backward
 from fsla.ops import backward
-from fsla.ops.produce import _routing, launch_prefill
+from fsla.ops._ext import device_index, extension
+from fsla.ops.produce import _routing, launch_prefill, producer_call_facts
 from fsla.routing.projection import ProducerWeights
 from measure.backward import _projection
 
 pytestmark = pytest.mark.cuda
+
+
+@pytest.mark.parametrize(
+    "widths,heads,hidden,edges",
+    [((256,) * 4, 2**21, 8, 1), ((256,) * 2, 128, 2**30, 2)],
+)
+def test_minimum_query_distinguishes_geometry_limits(widths, heads, hidden, edges):
+    device = device_index(torch.device("cuda"))
+    write, read = [0] * len(widths), [-1] * len(widths)
+    facts = producer_call_facts(widths, 1, heads, hidden, 8, heads, write, read)
+    facts.update(logical_tokens=1, tokens=64, edges=edges)
+    desc = backward._projection_descriptor(device, tuple(sorted(facts.items())))
+    query = extension().produce_prefill_backward_bytes
+    geometry = list(widths), write + read, [-1, -1]
+    assert query(device, *geometry, list(desc.words)) == []
+    with pytest.raises(RuntimeError, match="geometry exceeds"):
+        query(device, *geometry, list(desc.words), 0)
+    with pytest.raises(RuntimeError, match="widths disagree"):
+        query(device, list(widths[:-1]), *geometry[1:], list(desc.words))
 
 
 @pytest.mark.parametrize("allowance", [None, 2**25])

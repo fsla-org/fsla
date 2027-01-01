@@ -12,6 +12,7 @@ namespace fsla::produce_prefill_backward {
 
 std::vector<std::vector<std::int64_t>> arms();
 
+//: A minimum query with valid geometry beyond the launch's limits returns no extent.
 std::vector<std::int64_t> bytes(std::int64_t device, std::vector<std::int64_t> widths,
                                 std::vector<std::int64_t> codes,
                                 std::vector<std::int64_t> gain_slots,

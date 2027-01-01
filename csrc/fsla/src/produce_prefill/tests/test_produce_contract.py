@@ -596,7 +596,7 @@ def test_raw_saved_maxima_require_their_own_complete_storage(monkeypatch):
         assert (counts == 73).all()
 
 
-def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64, route_weight=None):
+def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64, route_weight=None, lo=False):
     """Compare one-token prefill and decode with the fp64 composition under the scale and digit
     tolerances. Use zero weights for bias-only cases and all-one inputs for specified weights."""
     import fsla
@@ -620,7 +620,8 @@ def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64, 
         wide = type(weights)(route_W=weights.route_W.double(), route_bias=weights.route_bias.double(),
                              gain_bias=weights.gain_bias.double(), v_W=weights.v_W.double())
         ref = compose(x.double(), layer.routing, layer.routing.layout(), wide)[0]
-        for form, made in (("prefill", launch_prefill(x, routing, weights)), ("decode", launch_decode(x, routing, weights))):
+        for form, made in (("prefill", launch_prefill(x, routing, weights, lo=lo)),
+                           ("decode", launch_decode(x, routing, weights))):
             for side in ("read", "write"):
                 for level in range(ref.topology.D):
                     got, want = made.routes.side(side)[level], ref.side(side)[level]
@@ -629,6 +630,19 @@ def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64, 
                     if not scale <= PRODUCE_SCALE_RTOL or digit > PRODUCE_DIGIT_ATOL:
                         misses.append(f"{form} {side} level {level}: scale off by {scale:.3g} of itself, a digit by {digit}")
     return misses
+
+
+@pytest.mark.parametrize("lo", [False, True])
+@pytest.mark.parametrize("opposite", [False, True])
+def test_extreme_route_bias_does_not_poison_the_solve(lo, opposite):
+    import fsla
+    from fsla.routing.types import softmax
+
+    largest = torch.finfo(torch.float32).max
+    logits = torch.tensor([largest, -largest if opposite else 0.0]).repeat(2)
+    term = fsla.RoutingTerm((softmax(),), gain=False)
+    routing = fsla.Routing(widths=(2,), write=term, read=(term,), bias=True)
+    assert not _held_to_the_composition(routing, route_bias=logits, lo=lo)
 
 
 @pytest.mark.parametrize("widths", [(16, 16, 16), (13, 35, 17), (129, 57, 11)])

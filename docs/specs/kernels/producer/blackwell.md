@@ -68,7 +68,11 @@ time, and within a stage the pair's live blocks.
    against a block of ones written at entry.
    The prefill supply warp loads the routing biases a tile ahead. It subtracts each logical row's
    maximum bias and splits each centered FP32 number into three BF16 pieces before writing shared
-   memory. The prefill solvers add the gain biases to the gain sums.
+   memory. If the leading BF16 round would overflow, use the most negative finite BF16
+   and truncate the middle piece toward zero so the bias add stays within FP32.
+   A centered difference below the finite FP32 range saturates at the FP32 minimum.
+   Cancellation that needs the magnitude of such a difference is outside the prefill
+   projection's range. The prefill solvers add the gain biases to the gain sums.
 2. **Project.** The issuer steps each live block's hidden-state slice against the stage's weight slice into that
    block's accumulator, and commits the stage. The first hidden step overwrites the accumulator. The rest
    accumulate. Each live block adds the routing bias once, after its last hidden step, so a large common

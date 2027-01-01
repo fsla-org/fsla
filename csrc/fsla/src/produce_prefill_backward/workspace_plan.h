@@ -34,9 +34,28 @@ struct WorkspacePlan {
   static constexpr Index kValueWeights = 16;
   static constexpr Index kBiasSlices = 4;
   static constexpr Index kMaxWeightSlices = 8;
-  static constexpr Index kProjectionWidth = 128;
+  static constexpr Index kProjectionWidth = plan::ProduceLayout::kBlockTokens;
+  static constexpr Index kGridX = INT32_MAX;
 
   static constexpr Index ceil(Index n, Index d) { return n ? 1 + (n - 1) / d : 0; }
+
+  struct Grid {
+    Index columns, routes, values;
+
+    constexpr Index hidden(Index panel_tiles) const {
+      return columns * ceil(panel_tiles * PanelLayout::kRows, kProjectionWidth);
+    }
+
+    constexpr Index weights(Index route_slices, Index value_slices) const {
+      return columns * (routes * route_slices + values * value_slices);
+    }
+  };
+
+  static constexpr Grid grid(const Geometry& g) {
+    return {ceil(g.hidden, kProjectionWidth),
+            g.edges & PanelLayout::kRouteWeights ? ceil(g.route_rows, kProjectionWidth) : 0,
+            g.edges & kValueWeights ? ceil(g.value_rows, kProjectionWidth) : 0};
+  }
 
   static constexpr std::optional<WorkspacePlan> select(Geometry g, std::optional<Index> allowance) {
     constexpr auto kMax = std::numeric_limits<Index>::max();
@@ -58,15 +77,17 @@ struct WorkspacePlan {
     const Index route_plane = 4 * g.route_rows * g.hidden;
     const Index value_plane = 4 * g.value_rows * g.hidden;
 
-    const Index col_tiles = ceil(g.hidden, kProjectionWidth);
-    const auto slices = [&](Index work, Index launches, Index tiles, Index funded) {
+    const auto shape = grid(g);
+    if (shape.weights(1, 1) > kGridX) return std::nullopt;
+    const Index weight_rows = kGridX / shape.columns;
+    const auto slices = [&](Index work, Index launches, Index tiles, Index funded, Index grid_limit,
+                            Index plane) {
       if (!work) return Index{1};
+      if (ceil(plane / 4, PanelLayout::kWeightFinishThreads) > kGridX) return Index{1};
       const auto want = std::max<Index>(1, launches / work);
-      const auto count = std::min({want, tiles, funded, kMaxWeightSlices});
+      const auto count = std::min({want, tiles, funded, grid_limit, kMaxWeightSlices});
       return static_cast<Index>(std::bit_floor(static_cast<std::uint64_t>(count)));
     };
-    const Index route_tiles = ceil(g.route_rows, kProjectionWidth) * col_tiles;
-    const Index value_tiles = ceil(g.value_rows, kProjectionWidth) * col_tiles;
 
     auto mode = [&](bool shared_values) -> std::optional<WorkspacePlan> {
       constexpr Index kLine = plan::ProduceLayout::kLineBytes;
@@ -84,6 +105,10 @@ struct WorkspacePlan {
         return pad <= cap - bytes;
       };
       Index limit = panel_unit ? cap / panel_unit : g.layout.tiles;
+      if (g.layout.pitch) limit = std::min(limit, plan::ProduceLayout::kMaxMapStride / z_unit);
+      if (shared_values) limit = std::min(limit, plan::ProduceLayout::kMaxMapStride / value_unit);
+      if (g.edges & PanelLayout::kHidden)
+        limit = std::min(limit, (kGridX / shape.columns) * (kProjectionWidth / PanelLayout::kRows));
       if (!fits(limit)) --limit;
       if (!limit) return std::nullopt;
       const Schedule ranges{g.layout.tiles, ceil(g.layout.tiles, limit)};
@@ -101,7 +126,8 @@ struct WorkspacePlan {
         if (cap < value_plane || cap - value_plane < slack)
           return WorkspacePlan{ranges, value, {}, {}, {}, 1, 1, 0, 1};
         const Index funded = 1 + (cap - slack) / value_plane;
-        const auto chosen = slices(value_tiles, g.sms, rows, funded);
+        const auto chosen = slices(shape.values * shape.columns, g.sms, rows, funded,
+                                   weight_rows / shape.values, value_plane);
         const auto partials = reserve((chosen - 1) * value_plane);
         return WorkspacePlan{ranges, value,    {},
                              {},     partials, 1,
@@ -109,13 +135,17 @@ struct WorkspacePlan {
       }
       const Index bias_bytes = g.layout.bias_columns * kBiasSlices * 4;
       const auto bias = reserve(rows >= kBiasSlices && cap - used >= bias_bytes ? bias_bytes : 0);
-      const Index r = g.edges & PanelLayout::kRouteWeights
-                          ? slices(route_tiles, 2 * g.sms, rows, 1 + (cap - used) / route_plane)
+      const Index r = shape.routes
+                          ? slices(shape.routes * shape.columns, 2 * g.sms, rows,
+                                   1 + (cap - used) / route_plane,
+                                   (weight_rows - shape.values) / shape.routes, route_plane)
                           : 1;
       const auto route_partials = reserve((r - 1) * route_plane);
-      const Index v = g.edges & kValueWeights
-                          ? slices(value_tiles, g.sms, rows, 1 + (cap - used) / value_plane)
-                          : 1;
+      const Index v =
+          shape.values
+              ? slices(shape.values * shape.columns, g.sms, rows, 1 + (cap - used) / value_plane,
+                       (weight_rows - r * shape.routes) / shape.values, value_plane)
+              : 1;
       const auto value_partials = reserve((v - 1) * value_plane);
       return WorkspacePlan{ranges, value, bias, route_partials, value_partials,
                            r,      v,     used, alignment};
@@ -125,7 +155,7 @@ struct WorkspacePlan {
     //: Share dV when both contractions consume it and the copy is reused
     //: across more than two hidden column tiles.
     if (allowance && (g.edges & PanelLayout::kHidden) && (g.edges & kValueWeights)
-        && col_tiles > 2) {
+        && shape.columns > 2) {
       const auto shared = mode(true);
       if (shared && shared->schedule.panels <= 2) return shared;
     }

@@ -26,7 +26,7 @@ struct Supply {
   static constexpr int kLaneLines = Layout::kTileColumns / ops::kBallotLanes;
 
   //: @region supply_bias
-  //: A lane's lines of a tile: each column's FP32 bias as three BF16 pieces that sum to it exactly, the line's first
+  //: A lane's lines of a tile: each column's centered bias as three BF16 pieces, the line's first
   //: three elements; zeros after them and where the column takes none.
   __device__ __forceinline__ static void bias_lines(const Arguments& args,
                                                     const plan::ProduceTile& tile, int head,
@@ -72,13 +72,21 @@ struct Supply {
 
     //: FIXED by a BF16 element's 16 bits of a packed pair.
     constexpr unsigned kElement = 0xffffu, kElementBits = 16;
+    constexpr unsigned kNegativeBf16Max = 0xff7fu;
+    constexpr float kNegativeFp32Max = -0x1.fffffep127f;
     static_for<kLaneLines>([&](auto k) {
       const unsigned column = lane * kLaneLines + decltype(k)::value;
-      const float whole =
-          column - first < columns ? __uint_as_float(value[decltype(k)::value]) : 0.0f;
-      const unsigned high = ops::pack_bf16x2(whole, 0.0f) & kElement;
+      const float whole = column - first < columns
+                              ? fmaxf(__uint_as_float(value[decltype(k)::value]), kNegativeFp32Max)
+                              : 0.0f;
+      const unsigned rounded = ops::pack_bf16x2(whole, 0.0f) & kElement;
+      const bool saturated = rounded > kNegativeBf16Max;
+      const unsigned high = saturated ? kNegativeBf16Max : rounded;
       const float rest = whole - ops::bf16_bits_to_float(static_cast<unsigned short>(high));
-      const unsigned middle = ops::pack_bf16x2(rest, 0.0f) & kElement;
+      //: When the leading round saturates, truncate the middle piece.
+      //: Otherwise the first two pieces can already total -2^128.
+      const unsigned middle = saturated ? __float_as_uint(rest) >> kElementBits
+                                        : ops::pack_bf16x2(rest, 0.0f) & kElement;
       const float last = rest - ops::bf16_bits_to_float(static_cast<unsigned short>(middle));
       const unsigned low = ops::pack_bf16x2(last, 0.0f) & kElement;
       ops::store_shared_vec16(lines + column * S::kLine,

@@ -15,6 +15,7 @@ struct PanelLayout {
   using Index = std::int64_t;
   static constexpr Index kRows = plan::ProduceLayout::kRowTokens;
   static constexpr Index kStep = plan::ProduceLayout::kStepK;
+  static constexpr Index kWeightFinishThreads = 128;
   static constexpr Index kHidden = 1, kRouteWeights = 2, kRouteBias = 4, kGainBias = 8;
 
   Index tiles, pitch, bias_columns;

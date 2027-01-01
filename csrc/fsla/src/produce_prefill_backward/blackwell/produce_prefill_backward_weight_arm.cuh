@@ -51,7 +51,7 @@ cudaError_t launch_weight(const Weight& args, unsigned blocks, cudaStream_t stre
   const auto launched = stamp_rows::launch_kernel<0>(config, kernel, "weight_kernel", args);
   if (launched != cudaSuccess) return launched;
 
-  constexpr unsigned kFinishThreads = 128;
+  constexpr unsigned kFinishThreads = PanelLayout::kWeightFinishThreads;
   config.blockDim = dim3(kFinishThreads);
   config.dynamicSmemBytes = 0;
   const auto finish = [&](float* out, const float* partials, unsigned rows, unsigned slices) {
