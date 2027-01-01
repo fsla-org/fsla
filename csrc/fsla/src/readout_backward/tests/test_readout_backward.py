@@ -106,6 +106,39 @@ def test_cancellation_and_large_mass():
     _compare(oracle, dn, dd, r)
 
 
+def test_raw_epsilon_at_maximum_mass():
+    words = _words(1, 1, 64, 8)
+    largest = torch.finfo(torch.float32).max
+    num = torch.zeros(1, 1, 64, 8, device="cuda")
+    den = torch.full((1, 1, 64), largest, device="cuda")
+    dy = torch.ones(1, 64, 1, 8, dtype=torch.bfloat16, device="cuda")
+    dn, dd, r = torch.ones_like(num), torch.ones_like(den), torch.ones_like(den)
+    scratch = torch.empty(0, device="cuda", dtype=torch.uint8)
+    for eps in (2. ** 103 - 2. ** 78, 2. ** 103, largest):
+        with pytest.raises(RuntimeError, match="readout backward eps"):
+            extension().readout_backward(num, den, dy, dn, dd, r, eps, scratch, words)
+    assert all(bool((x == 1).all()) for x in (dn, dd, r))
+    extension().readout_backward(num, den, dy, dn, dd, r, 2. ** 103 - 2. ** 79, scratch, words)
+    assert (r == 2. ** -128).all() and (dn == 2. ** -128).all() and not dd.any()
+
+
+def test_seed_grid_rollover():
+    # The first 65,535 writers fill grid y. Only one writer is live in the second z slice.
+    batch = heads = 256
+    words = _words(batch, heads, 1, 8)
+    num = torch.zeros(batch, heads, 64, 8, device="cuda")
+    den = torch.full((batch, heads, 64), 1024., device="cuda")
+    dy = torch.zeros(batch, 64, heads, 8, device="cuda", dtype=torch.bfloat16)
+    dy[:, 0, :, 0] = torch.arange(batch, device="cuda")[:, None]
+    dy[:, 0, :, 1] = torch.arange(heads, device="cuda")
+    dn, dd, r = (torch.full_like(x, float("nan")) for x in (num, den, den))
+    _launch(num, den, dy, dn, dd, words, r)
+    # Adding the fixed epsilon rounds back to 1024, so all expected results are exact.
+    assert torch.equal(dn[:, :, 0], dy[:, 0].float() / 1024)
+    assert (r[:, :, 0] == 1 / 1024).all() and not dd.any()
+    assert not dn[:, :, 1:].any() and not r[:, :, 1:].any()
+
+
 def test_refuse_alias_and_alignment_before_stores():
     num = torch.ones(1, 1, 64, 8, device="cuda")
     den = torch.ones(1, 1, 64, device="cuda")

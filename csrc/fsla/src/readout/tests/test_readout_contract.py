@@ -100,14 +100,27 @@ def test_unused_destination_strides(batch, length, heads, strides):
     assert torch.equal(storage, expected)
 
 
-@pytest.mark.parametrize("eps", [0., -1., 1e-100, 2. ** -127, 1e100, float("inf"), float("nan")])
+@pytest.mark.parametrize("eps", [
+    0., -1., 1e-100, 2. ** -127, 1e100, float("inf"), float("nan"),
+    2. ** 103 - 2. ** 78, 2. ** 103, torch.finfo(torch.float32).max,
+])
 def test_invalid_raw_epsilon_leaves_output_untouched(eps):
     num = torch.zeros(1, 1, 64, 8, device="cuda")
-    den = torch.zeros(1, 1, 64, device="cuda")
+    den = torch.full((1, 1, 64), torch.finfo(torch.float32).max, device="cuda")
     y = torch.full((1, 64, 1, 8), -1., dtype=torch.bfloat16, device="cuda")
     with pytest.raises(RuntimeError, match="readout eps"):
         extension().readout(num, den, y, eps, list(_call(1, 1, 64, 8).words))
     assert (y == -1).all()
+
+
+def test_largest_safe_raw_epsilon():
+    largest = torch.finfo(torch.float32).max
+    num = torch.full((1, 1, 64, 8), largest, device="cuda")
+    den = torch.full((1, 1, 64), largest, device="cuda")
+    y = torch.empty(1, 64, 1, 8, dtype=torch.bfloat16, device="cuda")
+    # The FP32 predecessor of the overflow midpoint increment leaves the mass unchanged.
+    extension().readout(num, den, y, 2. ** 103 - 2. ** 79, list(_call(1, 1, 64, 8).words))
+    assert (y == 1).all()
 
 
 def test_destination_replay():

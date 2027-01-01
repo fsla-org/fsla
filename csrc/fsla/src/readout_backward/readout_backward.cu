@@ -7,6 +7,7 @@
 
 #include "common/arch_runtime.cuh"
 #include "common/arm_switch.cuh"
+#include "common/readout_epsilon.cuh"
 #include "plan/environment.h"
 #include "plan/prefill_arms.h"
 #include "plan/prefill_backward/contract.h"
@@ -81,9 +82,8 @@ void run(Tensor num, Tensor den, Tensor dy, Tensor dn, Tensor dd, std::optional<
   const DeviceGuard guard(device);
   const auto [arm, tokens, logical, heads, terms, count, channels] =
       select_call(device, descriptor);
-  STD_TORCH_CHECK(
-      eps >= std::numeric_limits<float>::min() && eps <= std::numeric_limits<float>::max(),
-      "readout backward eps must be in the positive normal FP32 range");
+  STD_TORCH_CHECK(readout_epsilon_fits(eps),
+                  "readout backward eps must be positive normal FP32 and round below 2^103");
   check_operand(scratch, Dtype::Byte, device, "readout backward scratch");
   STD_TORCH_CHECK(scratch.sizes().size() == 1 && scratch.numel() == 0,
                   "readout backward needs empty scratch");
