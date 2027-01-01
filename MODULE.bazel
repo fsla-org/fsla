@@ -71,9 +71,9 @@ environment.cuda_toolkit(
 #: reads (the rates, a kernel's stored runs) is the file at this pin, fixed content by the archive's digest
 environment.data(
     name = "fsla_data",
-    commit = "1acd317b23fe6cba695a085af74047c1bc0848f8",
+    commit = "58acd612e5011394a0591bcc5c9834fe409e6d63",
     remote = "https://github.com/fsla-org/fsla-results",
-    sha256 = "ca01da2edfa9c638eb80dac6e31c2ce76c5f9dd664c873f5261b81db0171c335",
+    sha256 = "e6a744b6f83515fc5ae716017657df4f920c4803f5c3061135498ca8a5d1e17f",
 )
 #: every central cell's description as a target (`@fsla_cells//:<cell>`), which a timing entry takes (docs/guides/measurement.md)
 environment.cells(
