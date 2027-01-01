@@ -27,6 +27,12 @@ fails if it drifts): change the contract, not the table.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `sm_100a` | B200 | 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128 | 1, 2, 3, 4 | 1..2147483647 | 1..536870911 | 0..1 | 4..8 | 0, 4..8 | 0, 4..8 | 0, 4..8 | 1, 1..2, 1..3, 1..4 | 0, 1..2, 1..3, 1..4 | 0, 1..3, 1..4 | 0, 1..4 | 0 | `cu13` | ptxas 13.5.37 | built |
 
+**`prefill_backward`**
+
+| Compute capability | GPUs | d_v | levels | tokens | batch_terms | stateful | width_bits_1 | width_bits_2 | width_bits_3 | width_bits_4 | stored_level_1 | stored_level_2 | stored_level_3 | stored_level_4 | read_terms | write_heads | logical_tokens | Toolchain | Assembler | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `sm_100a` | B200 | 8..128 | 1, 2, 3, 4 | 64..2147483584 | 1..536870911 | 0..1 | 4..8 | 0, 4..8 | 0, 4..8 | 0, 4..8 | 1, 1..2, 1..3, 1..4 | 0, 1..2, 1..3, 1..4 | 0, 1..3, 1..4 | 0, 1..4 | 1..16 | 1..536870911 | 1..2147483647 | `cu13` | ptxas 13.5.37 | built |
+
 **`produce_decode`**
 
 | Compute capability | GPUs | levels | width_1 | width_2 | width_3 | width_4 | read_terms | write_heads | hidden | d_v | batch_terms | solve_softmax | solve_entmax_15 | solve_entmax_2 | copy_tied | stamp | Toolchain | Assembler | Status |
