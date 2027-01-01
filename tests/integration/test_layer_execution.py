@@ -454,6 +454,7 @@ def test_stream_handoff_protects_state_backing(monkeypatch, operation, heads):
     x = torch.randn(2, 65, 64, device="cuda", dtype=torch.bfloat16)
     state = layer.new_state(2, x.device)
     layer(x, fsla.LayerContinuation(state))
+
     def read(source):
         if operation == "clone":
             return source.clone()._plane
