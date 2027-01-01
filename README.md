@@ -4,8 +4,8 @@ Factored Sparse Linear Attention (FSLA) uses factored addresses to read and upda
 state. For a fixed layer configuration and batch size, state storage remains constant as the
 sequence grows.
 
-The PyTorch layer can prefill a prompt, process additional chunks and decode one token at a time.
-This research preview supports **forward inference only**.
+The PyTorch layer supports training on full sequences with stateless prefill. For inference,
+it can also retain the state across calls to extend a prompt or decode one token at a time.
 
 [Draft preprint](https://github.com/fsla-org/fsla-paper/blob/pdf/generic-preprint.pdf) ·
 [Configuration](docs/guides/configuration.md) · [Examples](docs/guides/examples.md) · [Evidence](#evidence) · [Citation](#citation)
@@ -22,6 +22,8 @@ checksum verification. Install PyTorch first. Choose the wheels for the same ver
   matching `fsla-cu13` plugin. The plugin ships native `sm_100a` code without PTX.
   An unsupported device or a missing plugin raises an error. There is no automatic CPU fallback.
 
+The **v0.2.0 wheels support inference only**. For training, build from [source](docs/guides/setup.md).
+
 For the B200 pair, install the matching CUDA 13 build of PyTorch first. Then use the versioned
 requirements file, which checks both wheel hashes and lets pip resolve dependencies.
 
@@ -30,7 +32,7 @@ python -m pip install -r https://github.com/fsla-org/fsla/releases/download/v0.2
 python -m pip check
 ```
 
-Wheel users need no compiler or Bazel. For a checkout, use the [source setup](docs/guides/setup.md).
+Wheel users need no compiler or Bazel.
 The repository does not support `pip install .`.
 
 ## Continue a prompt on B200
