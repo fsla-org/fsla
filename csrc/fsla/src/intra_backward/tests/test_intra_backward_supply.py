@@ -123,6 +123,51 @@ def _check_gradients(widths, logical, g, c, heads, b=1, masked=False):
     check(dv.transpose(1, 2), -1, k * 0.25)
 
 
+@pytest.mark.parametrize("widths", [(16, 64, 256, 256), (256,) * 4], ids=["mixed", "replacement"])
+def test_wide_digit_gradients(widths):
+    """Exercise every digit across 32-digit slices and both halves of a 256-digit level."""
+    args = list(_operands(widths, 256, 2, 24, 1))
+    read, write, rs, ws = args[:4]
+    v, _, r, dd, dr, dw, dv = args[8:15]
+    row = torch.arange(256, device=v.device)
+    dy = args[9] = torch.zeros_like(v)
+    v.zero_()
+    v[0, :, 0, 0] = row % 7 + 1
+    v[0, :, 0, -1] = 1
+    dy[0, :, 0, 0] = 1
+    dy[0, :, 0, -1] = row % 5 + 1
+    r.fill_(0.5)
+    dd.fill_(0.25)
+    for scale in rs + ws:
+        scale.fill_(255 / 64)
+
+    # Odd strides permute each level. Term zero matches this row, term one the previous row.
+    digits = [((2 * i + 1) * row + 17 * i) % w for i, w in enumerate(widths)]
+    for q, k, digit in zip(read, write, digits, strict=True):
+        k.zero_()
+        q.zero_()
+        k[0, 0, row, digit] = 64
+        q[0, 0, row, digit] = 64
+        q[0, 1, row, digit.roll(1)] = 64
+    extension().intra_backward(*args)
+
+    # Even after omitting any differentiated level, a 256-wide level uniquely identifies
+    # the key. Each surviving factor is one. Causality excludes the wrap from row 0 to 255.
+    er = [torch.full_like(x, 3) for x in dr]
+    ew = [torch.full_like(x, 3) for x in dw]
+    ev = torch.full_like(dv, 3)
+    for term in range(2):
+        query = row[term:]
+        key = query - term
+        score_grad = 0.5 * (key % 7 + query % 5 + 2) + 0.25
+        for dq, dk, digit in zip(er, ew, digits, strict=True):
+            dq[0, term, query, digit[key]] += score_grad
+            dk[0, 0, key, digit[key]] += score_grad
+        ev[0, key, 0] += 0.5 * dy[0, query, 0].float()
+    for actual, expected in zip([*dr, *dw, dv], [*er, *ew, ev], strict=True):
+        torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+
+
 def test_alias():
     """Reject a write alias before the first launch."""
     args = list(_operands((16,), 64, 1, 16, 1))
