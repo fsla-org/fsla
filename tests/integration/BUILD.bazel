@@ -71,6 +71,7 @@ DATA = {
         "//fsla/ops:prefill",
         "//fsla:layer",
         "//tests:descriptors.py",
+        "//tests/oracle:chunked.py",
         "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:tolerances.py",
@@ -256,7 +257,6 @@ _GRAPH_DATA = DATA["test_layer_execution"] + [
     "//tests/integration:graph_edges.py",
     "//tests/integration:stream_discipline.py",
     "//tests/oracle:metrics.py",
-    "//tests/oracle:chunked.py",
 ]
 
 cpu_test(

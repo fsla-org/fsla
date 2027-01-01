@@ -120,6 +120,7 @@ device_test(
     name = "test_decode_step_bytes_device",
     file = "test_decode_step_bytes",
     data = [
+        ":oracle_pair",
         "//:library",
         "//:pyproject.toml",
         "//fsla/ops:validation",

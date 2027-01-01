@@ -53,7 +53,6 @@ device_test(
         "//measure/cells:init",
         "//measure/cells:layer",
         "@warpline//:facts_files",
-        "//tests:activation_atom.so",
         "//tests:pullback_probe.so",
         "//:pyproject.toml",
         "//fsla/operands:masks",

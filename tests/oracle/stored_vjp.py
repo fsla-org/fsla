@@ -64,6 +64,13 @@ def fp32_gamma(steps: int, unit: float = 2.0 ** -24) -> float:
     return error / (1 - error)
 
 
+def producer_bias_error(logits, activation_error, *, tiles, initial=0.0):
+    """Propagate FP32 activation and bias reduction error to the destination."""
+    magnitude = (logits.abs() + activation_error).sum((0, 1))
+    reduction = fp32_gamma(64 + tiles + 4) * (magnitude + abs(initial))
+    return activation_error.sum((0, 1)) + torch.where(magnitude != 0, reduction, 0.0)
+
+
 def saved_vjp(made: Produced, routing: Routing, dx_read, dx_write, *, with_error=False, input_error=None):
     """Return [B,T,H,columns] logit cotangents, including gain columns, in packed projection order.
 

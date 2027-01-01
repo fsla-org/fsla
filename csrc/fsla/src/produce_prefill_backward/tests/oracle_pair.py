@@ -5,7 +5,7 @@ import torch
 from fsla_devtools.compare import Cell, Clause, Rule
 
 from tests.oracle.backward_inputs import pair
-from tests.oracle.stored_vjp import fp32_gamma, saved_vjp
+from tests.oracle.stored_vjp import fp32_gamma, producer_bias_error, saved_vjp
 from tests.oracle.tolerances import bf16_rounding
 
 
@@ -40,8 +40,7 @@ def reference(call) -> tuple:
     tensor_unit = 2.0 ** -23
     x_tree = fp32_gamma(dz.shape[2] * dz.shape[3] + dv.shape[-1] + 1, tensor_unit)
     w_tree = fp32_gamma(tokens + tile_count + 8, tensor_unit)
-    bias_error = activation_error.sum(dim=(0, 1)) + fp32_gamma(64 + tile_count + 4) * (
-        dz.abs() + activation_error).sum(dim=(0, 1))
+    bias_error = producer_bias_error(dz, activation_error, tiles=tile_count)
     out = {
         "x": dx,
         "route_W": torch.einsum("bthc,btk->hck", dz, x),

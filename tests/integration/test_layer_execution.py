@@ -17,7 +17,7 @@ import dataclasses
 
 import pytest
 import torch
-from fsla_devtools.compare import allowances, assert_slots_close
+from fsla_devtools.compare import assert_slots_close
 
 import fsla
 from fsla.execution.context import context_of
@@ -28,8 +28,16 @@ from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
 from fsla.state_format import bytes_equal
 from tests.integration.segmentation import publication_error
-from tests.oracle.cells import prefill_readout_cell, state_quantum
-from tests.oracle.tolerances import PREFILL_READOUT
+from tests.oracle.cells import chunked_prefill_cells, prefill_readout_cell, prefill_state_from_magnitudes, state_quantum
+from tests.oracle.chunked import recurrence
+from tests.oracle.tolerances import (
+    PREFILL_READOUT,
+    PREFILL_STATE,
+    TRAINING_GRADIENT,
+    assert_oracle_pair,
+    projected_readout_reference,
+    segmented_readout_distance,
+)
 
 pytestmark = [pytest.mark.cuda,
               pytest.mark.skipif(not torch.cuda.is_available(), reason="the prefill kernels are CUDA")]
@@ -154,16 +162,21 @@ _SPLITS = [(1,), (3,), (1, 2)]
 
 
 def _windowed_reference(routes, values, window):
-    """Keep the full four-window leaf products out of memory. Only the FP64 recurrence crosses a window."""
+    """Retain FP64 prefixes and magnitude planes for the boundary checks."""
     read, write = routes.dequantized()
-    parts, entry = [], None
+    widths = routes.topology.widths
+    parts, prefixes, entry, magnitude = [], {}, None, None
     for start in range(0, routes.tokens, window):
-        span = slice(start, start + window)
-        y, entry = naive_fsla(values[:, span].double(), tuple(r[:, span].double() for r in read),
-                              tuple(w[:, span].double() for w in write), routes.topology, None,
-                              initial_state=entry, output_final_state=True)
-        parts.append(y)
-    return torch.cat(parts, dim=1)
+        stop = start + window
+        span = slice(start, stop)
+        levels = tuple(r[:, span] for r in read), tuple(w[:, span] for w in write)
+        part = recurrence(values[:, span], *levels, widths, entry=entry)
+        parts.append(part.y())
+        entry = part.state
+        if stop < routes.tokens:
+            magnitude = recurrence(values[:, span].double().abs(), *levels, widths, entry=magnitude).state
+            prefixes[stop] = (entry, prefill_state_from_magnitudes(entry, magnitude))
+    return torch.cat(parts, dim=1), prefixes
 
 
 @pytest.mark.parametrize("splits", _SPLITS, ids=lambda splits: "-".join(map(str, splits)))
@@ -185,6 +198,7 @@ def test_segments_carried_through_a_state_are_the_whole_call(splits):
 
     whole, _ = fsla.prefill(routes, values, masks, fsla.density_of_masks(routes, masks))
     upstream = torch.zeros_like(whole, dtype=torch.float64)
+    ref, prefixes = _windowed_reference(routes, values, W)
     state, parts, stores = fresh(), [], []
     for start, stop in zip(bounds, bounds[1:]):
         if start:
@@ -194,30 +208,25 @@ def test_segments_carried_through_a_state_are_the_whole_call(splits):
                 # Replay prefixes on independent state. Inside a segment the split path also reads a live accumulator.
                 live = run(0, t, fresh())[1].materialize()
                 split = stores[-1] if t == start else run(start, t, state.clone())[1].materialize()
-                _check_prefix_state(live, split, stores[:-1] if t == start else stores)
+                _check_prefix_state(live, split, stores[:-1] if t == start else stores, *prefixes[t])
                 read, _ = _cut(routes, span).dequantized()
                 upstream[:, span] = publication_error(live, split, reloaded=t == start, read=read, output=whole[:, span])
         y, state = run(start, stop, state)
         parts.append(y)
 
     segmented = torch.cat(parts, dim=1)
-    ref = _windowed_reference(routes, values, W)
     pair = prefill_readout_cell(routes, values, ref, upstream=upstream)
     # Both oracle checks use the unmodified FP64 rule. Only the pair check includes the publication difference.
     anchor = dataclasses.replace(pair, upstream_atol=0.0)
-    for label, observed in (("whole", whole), ("segmented", segmented)):
-        assert_slots_close(observed.double(), ref, rule=PREFILL_READOUT, what=label, cell=anchor)
-    err = (segmented.double() - whole.double()).abs()
-    allowed = float(whole.abs().max()) * 2 ** -20 + pair.upstream_atol + 2 ** -7 * whole.double().abs()
-    assert bool((err <= allowed).all()), (f"{int((err > allowed).sum())} slots off the whole call; the worst is "
-                                          f"{float((err - allowed).max()):.4g} past its allowance")
+    assert_oracle_pair(whole, segmented, ref, rule=PREFILL_READOUT, what="segmented prefill", cell=anchor,
+                       pair_atol=segmented_readout_distance(ref, pair))
 
 
-def _check_prefix_state(whole, split, earlier):
-    """Bound the prefix snapshots independently so a bad state cannot justify its own readout."""
-    rounding = store_rounding([*earlier, whole, split])
-    allowed = float(whole.abs().max()) * 2 ** -20 + rounding
-    assert ((split.double() - whole.double()).abs() <= allowed).all(), "segmented prefix state differs from whole"
+def _check_prefix_state(whole, split, earlier, reference, cell):
+    """Check each prefix independently before using it to bound the readout difference."""
+    split_cell = dataclasses.replace(cell, upstream_atol=cell.upstream_atol + store_rounding(earlier))
+    assert_oracle_pair(whole, split, reference, rule=PREFILL_STATE, cell=cell,
+                       other_reference=reference, other_cell=split_cell, what="segmented prefix state")
 
 
 def store_rounding(states) -> torch.Tensor:
@@ -237,6 +246,20 @@ _POLICIES = [
 ]
 
 
+def _layer_oracle(layer, x, entry=None):
+    routes, values, _, _ = produce_prefill(x, layer.routing, layer._weights(x))
+    read, write = routes.dequantized()
+    results = recurrence(values, read, write, routes.topology.widths, entry=entry)
+    y = results.y()
+    return y, results.state, chunked_prefill_cells(read, write, values, y, results.state, entry, routes.read_terms)
+
+
+def _check_layer_output(layer, x, whole, segmented):
+    readout, _, cells = _layer_oracle(layer, x)
+    ref, cell = projected_readout_reference(readout, PREFILL_READOUT, cells["y"], layer.o_proj.weight)
+    assert_oracle_pair(whole, segmented, ref, rule=TRAINING_GRADIENT, cell=cell, what="projected layer")
+
+
 @torch.no_grad()
 def test_projected_views_replay_into_a_packed_logical_result():
     """Exercise both a final one-head block and the one-token tail of a second range."""
@@ -248,7 +271,8 @@ def test_projected_views_replay_into_a_packed_logical_result():
         y, _ = layer._prefill(x, None, output="projected")
     assert y.is_contiguous() and y.untyped_storage().nbytes() == y.nbytes
     graph.replay()
-    torch.testing.assert_close(y, expected, rtol=2 ** -7, atol=float(expected.abs().max()) * 2 ** -7)
+    ref, _, cells = _layer_oracle(layer, x)
+    assert_oracle_pair(expected, y, ref, rule=PREFILL_READOUT, cell=cells["y"], what="projected views replay")
     x.zero_()
     graph.replay()
     assert not y.any()
@@ -265,8 +289,8 @@ def test_a_segmented_layer_matches_the_whole_call(policy):
     with torch.no_grad():
         segmented, cont = layer(x)
     assert cont.state is None, "a stateless call hands no state back, however it is cut"
-    #: the op's readouts agree to fp32 ULPs; the layer's output passes a bf16 projection, one ULP of it
-    torch.testing.assert_close(segmented, whole, rtol=2 ** -7, atol=float(whole.abs().max()) * 2 ** -7)
+    with torch.no_grad():
+        _check_layer_output(layer, x, whole, segmented)
 
 
 @pytest.mark.parametrize("policy", _POLICIES)
@@ -278,22 +302,33 @@ def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
     more = torch.randn(2, window_of(), 64, device="cuda", dtype=torch.bfloat16)
     with torch.no_grad():
         _, whole = layer(x, continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))
+        entry_whole = whole.state.materialize().double()
         y_whole, whole = layer(more, continuation=whole)
         layer.execution = lambda context: policy(context.window)
         context = context_of(layer, x, stateful=True, output="full")
         plan = _shape(context, layer.execution(context))
         _, segmented = layer(x, continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))
         layer.execution = lambda _: fsla.HeadFirst()
+        entry_segmented = segmented.state.materialize().double()
         y_segmented, segmented = layer(more, continuation=segmented)
         #: the states the segmented call stores between its token steps, as the whole call over each step's prefix stores them
         steps = [layer(x[:, :k * plan.tokens], continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))[1]
                  for k in range(1, plan.steps)]
-    a, b = whole.state.materialize(), segmented.state.materialize()
-    #: the intermediate stores, and the two calls' last stores of sums those moved
-    rounding = store_rounding([step.state.materialize() for step in steps]) + (2 * store_rounding([a]) if steps else 0.0)
-    allowed = float(a.abs().max()) * 2 ** -20 + rounding
-    assert bool(((b.double() - a.double()).abs() <= allowed).all()), "the segmented call's state is off the whole call's"
-    torch.testing.assert_close(y_segmented, y_whole, rtol=2 ** -7, atol=float(y_whole.abs().max()) * 2 ** -7)
+        _, entry_ref, entry_cells = _layer_oracle(layer, x)
+        earlier = store_rounding([step.state.materialize() for step in steps])
+        split_cell = dataclasses.replace(entry_cells["state"], upstream_atol=entry_cells["state"].upstream_atol + earlier)
+        assert_oracle_pair(entry_whole, entry_segmented, entry_ref, rule=PREFILL_STATE, cell=entry_cells["state"],
+                           other_reference=entry_ref, other_cell=split_cell, what="segmented call entry state")
+
+        r0, s0, c0 = _layer_oracle(layer, more, entry_whole)
+        r1, s1, c1 = _layer_oracle(layer, more, entry_segmented)
+        a, b = whole.state.materialize(), segmented.state.materialize()
+        assert_oracle_pair(a, b, s0, rule=PREFILL_STATE, cell=c0["state"], other_reference=s1, other_cell=c1["state"],
+                           what="continued state")
+        output0, projected0 = projected_readout_reference(r0, PREFILL_READOUT, c0["y"], layer.o_proj.weight)
+        output1, projected1 = projected_readout_reference(r1, PREFILL_READOUT, c1["y"], layer.o_proj.weight)
+        assert_oracle_pair(y_whole, y_segmented, output0, rule=TRAINING_GRADIENT, cell=projected0,
+                           other_reference=output1, other_cell=projected1, what="continued output")
 
 
 def test_the_memory_handle_can_select_a_head_block_without_any_temporary_state():
@@ -310,7 +345,7 @@ def test_the_memory_handle_can_select_a_head_block_without_any_temporary_state()
         segmented, _ = layer(x)
         layer.execution = lambda _: fsla.HeadFirst()
         whole, _ = layer(x)
-    torch.testing.assert_close(segmented, whole, rtol=2 ** -7, atol=float(whole.abs().max()) * 2 ** -7)
+        _check_layer_output(layer, x, whole, segmented)
 
 
 def test_the_memory_handle_can_cut_heads_for_a_single_partial_tile():
@@ -496,7 +531,4 @@ def _check_continued_readout(routes, values, before, packed, sliced):
     initial = before.materialize().double()
     ref, _ = naive_fsla(values.double(), read, write, routes.topology, None, initial_state=initial)
     cell = prefill_readout_cell(routes, values, ref, initial)
-    for label, observed in (("packed", packed), ("sliced", sliced)):
-        assert_slots_close(observed.double(), ref, rule=PREFILL_READOUT, what=label, cell=cell)
-    bound, _ = allowances(ref, PREFILL_READOUT, cell)
-    assert ((packed.double() - sliced.double()).abs() <= 2 * bound).all()
+    assert_oracle_pair(packed, sliced, ref, rule=PREFILL_READOUT, cell=cell, what="continued readout")

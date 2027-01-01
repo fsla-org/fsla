@@ -7,7 +7,18 @@ import pytest
 import torch
 
 from fsla.ops.produce import launch_decode, launch_prefill
+from fsla.routing.composition import compose
 from tests.oracle.producer_inputs import biased_layer
+from tests.oracle.tolerances import (
+    PRODUCE_DIGIT,
+    PRODUCE_DIGIT_ATOL,
+    PRODUCE_PAIR_SCALE,
+    PRODUCE_PAIR_VALUES_ATOL,
+    PRODUCE_PAIR_VALUES_RTOL,
+    PRODUCE_SCALE,
+    PRODUCE_VALUES,
+    assert_oracle_pair,
+)
 
 pytestmark = [pytest.mark.cuda,
               pytest.mark.skipif(not torch.cuda.is_available(), reason="the producer's launch is on a card")]
@@ -46,16 +57,26 @@ def test_a_decode_call_is_its_tokens_prefill_call_within_a_digit_and_makes_no_ma
         x = torch.randn(5, 1, 72, device="cuda").bfloat16()
         weights = layer._weights(x)
         made, token = launch_decode(x, routing, weights), launch_prefill(x, routing, weights)
+    wide = type(weights)(route_W=weights.route_W.double(), route_bias=weights.route_bias.double(),
+                         gain_bias=weights.gain_bias.double(), v_W=weights.v_W.double())
+    reference, values, _, _ = compose(x.double(), routing, routing.layout(), wide)
     assert set(vars(made)) == {"routes", "values"}
-    for level in range(3):
-        for side in ("write", "read"):
-            mine, its = made.routes.rows(level, side).int(), token.routes.rows(level, side).int()
-            assert int((mine - its).abs().max()) <= 1 and bool((mine.amax(dim=-1) == 255).all())
     for side in ("write", "read"):
-        for mine, its in zip(made.routes.scales(side), token.routes.scales(side), strict=True):
-            assert bool(((mine - its).abs() <= 1e-4 * its.abs()).all())
-    mine, its = made.values.float(), token.values.float()
-    assert bool(((mine - its).abs() <= its.abs() / 64 + 1e-3).all())
+        for level, (mine, its, want) in enumerate(zip(
+            made.routes.side(side), token.routes.side(side), reference.side(side), strict=True,
+        )):
+            assert mine.data.shape[-2] == 1 and its.data.shape[-2] == 64
+            rows = mine.rows()
+            assert bool((rows.amax(dim=-1) == 255).all())
+            assert not mine.data[..., routing.widths[level]:].any()
+            assert not its.data[..., routing.widths[level]:].any()
+            assert_oracle_pair(rows, its.rows(), want.rows(), rule=PRODUCE_DIGIT, pair_atol=PRODUCE_DIGIT_ATOL,
+                               what=f"{side} {level} digits")
+            assert_oracle_pair(mine.scale, its.scale, want.scale, rule=PRODUCE_SCALE,
+                               pair_atol=PRODUCE_PAIR_SCALE * its.scale.double().abs(), what=f"{side} {level} scale")
+    assert_oracle_pair(made.values, token.values, values, rule=PRODUCE_VALUES,
+                       pair_atol=PRODUCE_PAIR_VALUES_ATOL + PRODUCE_PAIR_VALUES_RTOL * token.values.double().abs(),
+                       what="one-token producer values")
 
 
 @pytest.mark.parametrize("width", [256, 12])
@@ -110,9 +131,8 @@ def test_decode_biases_follow_each_pass_and_its_gain_octets(width, biased):
     """Seventeen gains start in a mixed pass or on the next boundary. A different gain per term
     and a peak on the last routing column distinguish both sides of the split from a repeated box."""
     import fsla
-    from fsla.routing.composition import compose
     from fsla.routing.types import softmax, tied
-    from tests.oracle.tolerances import PRODUCE_DIGIT_ATOL, PRODUCE_SCALE_RTOL
+    from tests.oracle.tolerances import PRODUCE_SCALE_RTOL
 
     routing = fsla.Routing(widths=(width,), write=fsla.RoutingTerm((softmax(),)),
                            read=tuple(fsla.RoutingTerm((tied(),)) for _ in range(16)), bias=biased)

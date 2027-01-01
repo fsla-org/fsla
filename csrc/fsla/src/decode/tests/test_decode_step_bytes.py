@@ -10,6 +10,19 @@ from dataclasses import replace
 
 import pytest
 import torch
+from fsla_devtools.compare import assert_slots_close
+
+from csrc.fsla.src.decode.tests.oracle_pair import Call, reference
+from tests.oracle.tolerances import (
+    DECODE_PAIR_ATOL,
+    DECODE_PAIR_RTOL,
+    DECODE_POWER_OF_TWO_MASS,
+    DECODE_STATE,
+    DECODE_Y,
+    TRAINING_GRADIENT,
+    assert_oracle_pair,
+    projected_readout_reference,
+)
 
 pytestmark = [
     pytest.mark.cuda,
@@ -65,6 +78,19 @@ def _launch(routes, values, state):
 
     descriptor, held, plane = decode_ops.prepare(routes, values, state)
     return decode_ops.build_launch(descriptor, routes, values, plane, held), held
+
+
+def _reference_step(routes, values, state, entry):
+    return reference(Call(routes.topology, [(routes, values)], state, entry))
+
+
+def _check_readout_pair(left, right, oracle, *, weight=None):
+    rule, reference_, cell = DECODE_Y, oracle, None
+    if weight is not None:
+        reference_, cell = projected_readout_reference(oracle, rule, None, weight)
+        rule = TRAINING_GRADIENT
+    assert_oracle_pair(left, right, reference_, rule=rule, cell=cell, what="decode readouts",
+                       pair_atol=DECODE_PAIR_ATOL + DECODE_PAIR_RTOL * right.double().abs())
 
 
 @pytest.mark.parametrize("name", [STEPS[0], *GROUPED[:2]])
@@ -155,7 +181,6 @@ def test_digit_scaling_preserves_small_coefficients(exponent, width):
     """Four matching one-hot levels give unit joint mass even when one coefficient is tiny."""
     import fsla
     from fsla.operands.factors import RouteFactors
-    from fsla.oracle.naive import naive_fsla
     from fsla.topology import Topology
 
     topology = Topology((16,) * 4)
@@ -164,13 +189,12 @@ def test_digit_scaling_preserves_small_coefficients(exponent, width):
     routes = RouteFactors.from_levels(topology, (row * 2.0**-exponent,) * 4, (row * 2.0**exponent,) * 4, decode=True)
     values = torch.ones((1, 1, 1, width), dtype=torch.bfloat16, device="cuda")
     state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=width, device=values.device)
-    read, write = routes.dequantized()
-    expected, after = naive_fsla(values.double(), tuple(r.double() for r in read), tuple(w.double() for w in write),
-                                 topology, None, output_final_state=True)
+    expected, cells = _reference_step(routes, values, state, state.materialize().double())
     y, _ = fsla.decode_step(routes, values, state)
     actual = state.materialize()
-    torch.testing.assert_close(actual[..., -1], after[..., -1].float(), rtol=1e-6, atol=0)
-    torch.testing.assert_close(y, expected.bfloat16(), rtol=0, atol=0)
+    assert_slots_close(actual, expected["state"], rule=DECODE_STATE, cell=cells["state"], what="scaled decode state")
+    assert_slots_close(actual[..., -1], expected["state"][..., -1], rule=DECODE_POWER_OF_TWO_MASS, what="scaled decode mass")
+    assert torch.equal(y, expected["y"].bfloat16())
 
 
 @pytest.mark.parametrize("width", range(72, 129, 8))
@@ -200,9 +224,10 @@ def test_wide_step_matches_the_same_channels_in_narrow_pages(width):
         return decode_pages(state._plane, state.format.DV)
 
     for token in (values * scale, -values * scale * 0.25):
+        reference_, _ = _reference_step(routes, token, state, state.materialize().double())
         wide, first, last = [fsla.decode_step(routes, v.contiguous(), state)[0]
                              for v, state in zip((token, token[..., :64], token[..., 64:]), states, strict=True)]
-        torch.testing.assert_close(wide, torch.cat((first, last), dim=-1))
+        _check_readout_pair(wide, torch.cat((first, last), dim=-1), reference_["y"])
         full, low, high = map(pages, states)
         assert torch.equal(full[..., :64], low[..., :-1])
         assert torch.equal(full[..., 64:], high)
@@ -344,13 +369,14 @@ def test_repeated_visits_and_split_heads(width):
     plane = launch.state_plane
     entry = plane.clone()
     # One CTA visits both whole heads. With three CTAs the middle CTA crosses the head boundary.
+    reference_, _ = _reference_step(routes, values, state, state.materialize().double())
     whole = decode_ops.step(launch, ctas=1)
     expected = plane.clone()
     for _ in range(2):
         plane.copy_(entry)
         split = decode_ops.step(launch, ctas=3)
         assert torch.equal(plane, expected)
-        torch.testing.assert_close(split, whole)
+        _check_readout_pair(split, whole, reference_["y"])
         assert not torch.count_nonzero(held.joint)
         assert not torch.count_nonzero(held.arrivals)
 
@@ -429,6 +455,8 @@ def test_decode_graph_replays_a_chain(projected, width, whole_heads, monkeypatch
     for x in tokens:
         given, v = produce(x)
         # An ordinary stream-ordered call also checks the layer's producer-to-step dependency.
+        if not whole_heads:
+            reference_, _ = _reference_step(given, v, eager, eager.materialize().double())
         expected, _ = fsla.decode_step(given, v, eager)
         if projected:
             expected = layer.o_proj.project(expected.flatten(2))
@@ -442,5 +470,5 @@ def test_decode_graph_replays_a_chain(projected, width, whole_heads, monkeypatch
             assert torch.equal(actual, expected)
         else:
             # Concurrent CTAs can add their FP32 partials to the joint row in either order.
-            torch.testing.assert_close(actual, expected)
+            _check_readout_pair(actual, expected, reference_["y"], weight=layer.o_proj.weight if projected else None)
         assert torch.equal(replay._plane, eager._plane)

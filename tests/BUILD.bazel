@@ -408,23 +408,6 @@ fixture_arms_checks(
     family = "weight_probe",
 )
 
-cuda_unit(
-    name = "activation_atom_unit",
-    srcs = ["//tests/integration/fixtures:activation_atom_probe.cu"],
-    archs = _PROBE_ARCHS,
-    copts = _PROBE_COPTS + ["-std=c++20"],
-    deps = ["//csrc/fsla:headers"],
-)
-
-cc_binary(
-    name = "activation_atom.so",
-    linkshared = True,
-    deps = [
-        ":activation_atom_unit",
-        "@cuda_tools//:cuda_runtime_static",
-    ],
-)
-
 cc_binary(
     name = "pullback_probe.so",
     srcs = [

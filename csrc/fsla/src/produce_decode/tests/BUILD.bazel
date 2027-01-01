@@ -104,6 +104,7 @@ device_test(
         "//fsla/ops:produce",
         "//fsla:state_format",
         "//fsla/ops:window",
+        "//fsla/routing:composition",
         "//fsla/routing:types",
         "//fsla/operands:factors",
         "//fsla/operands:masks",

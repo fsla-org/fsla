@@ -1,15 +1,14 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the isolated CUDA workers with the test image on the caller stream."""
-import ctypes
-from pathlib import Path
-
 import pytest
 import torch
+from fsla_devtools.compare import assert_slots_close
 
 from csrc.fsla.src.produce_prefill_backward.tests.activation_subject import bind, image_launch
-from csrc.fsla.src.produce_prefill_backward.tests.test_activation import _bias_interval, _cases, _check_published, _fixture
-from tests.oracle.stored_vjp import saved_vjp
+from csrc.fsla.src.produce_prefill_backward.tests.test_activation import _cases, _fixture, _wide_boundary_fixture
+from tests.oracle.stored_vjp import fp32_gamma, producer_bias_error, saved_vjp
+from tests.oracle.tolerances import TRAINING_GRADIENT, TrainingCell, assert_bf16_publication
 
 pytestmark = pytest.mark.cuda
 
@@ -30,16 +29,20 @@ def _verify(launch, routing, logical, edges, capacity, replay=False, bias_allowa
     end = routing.layout().packed_router_width
     if z.numel():
         published = z[:, :, :width].cpu()
-        _check_published(published, expected.flatten(2), error.flatten(2))
+        assert_bf16_publication(published, expected.flatten(2), error.flatten(2), what="activation panel")
         if exact:
             assert torch.equal(published, expected.flatten(2).bfloat16())
         assert not z[:, :, width:].any() and not published[:, logical:].any()
-    bias_expected, bias_error = _bias_interval(expected, error, initial=0.25)
+    initial = 0.25
+    bias_expected = expected.sum((0, 1)) + initial
+    tiles = expected.shape[0] * (expected.shape[1] // 64)
+    bias_error = producer_bias_error(expected, error, tiles=tiles, initial=initial)
     biases = []
     for bias, columns in ((db, slice(None, end)), (dg, slice(end, None))):
         if bias is not None:
             actual = bias.cpu().double()
-            assert torch.all((actual - bias_expected[:, columns]).abs() <= bias_error[:, columns])
+            cell = TrainingCell(magnitudes=bias_error[:, columns], narrow=False)
+            assert_slots_close(actual, bias_expected[:, columns], rule=TRAINING_GRADIENT, cell=cell, what="activation bias")
             if exact:
                 assert torch.equal(actual, bias_expected[:, columns])
             biases.append(actual)
@@ -108,19 +111,8 @@ def _sample(entry, gradients):
     return saved, [x.index_select(2, tokens).cpu() for x in gradients], tokens
 
 
-def _hardware_root(x):
-    image = Path(__file__).resolve().parents[5] / "tests" / "activation_atom.so"
-    run = ctypes.CDLL(str(image)).root_samples
-    run.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
-    src = x.cuda().contiguous()
-    out = torch.empty_like(src)
-    assert run(src.data_ptr(), out.data_ptr(), src.numel(), torch.cuda.current_stream().cuda_stream) == 0
-    return out.cpu()
-
-
 @pytest.mark.parametrize("kind", ["dense-softmax", "alt-entmax1.5", "wide"])
 def test_saved_cell(launch, kind):
-    from csrc.fsla.src.produce_prefill_backward.tests.test_activation import _replay
     from measure.backward import prepare
     from measure.cells import by_name
     from measure.cells.layer import build
@@ -141,7 +133,7 @@ def test_saved_cell(launch, kind):
     assert z.isfinite().all() and db.isfinite().all() and dg.isfinite().all()
     width = expected.shape[-1]
     assert not z[..., width:].any()
-    _check_published(trace[..., :width], expected, error)
+    assert_bf16_publication(trace[..., :width], expected, error, what=kind)
     # Also check inactive support and panel coverage exactly.
     for level, w in enumerate(routing.widths):
         for side in range(1 + routing.read_terms):
@@ -153,11 +145,14 @@ def test_saved_cell(launch, kind):
             active = sample.masks.bits(row, level, len(tokens))[..., :w]
             actual = trace[..., :width].unflatten(-1, (sample.routes.write_heads, routing.columns()))
             assert not actual[..., span][~active].any()
-    # The wide worker's second vector is 128 digits away. Check that its existing
-    # lane and vector replay agrees exactly, independent of the accuracy check above.
-    if kind == "wide":
-        replay, _ = _replay(routing, sample, cotangents, root=_hardware_root)
-        assert torch.equal(replay, trace)
+
+
+def test_wide_ownership_across_the_vector_boundary(launch):
+    routing, made, gradients, expected = _wide_boundary_fixture()
+    call, _, z, db, _, _ = bind(launch, routing, made, gradients, 1, 7, 2)
+    call()
+    assert torch.equal(z.cpu(), expected.flatten(2))
+    assert torch.equal(db.cpu(), expected.float().sum((0, 1)) + 0.25)
 
 
 def test_gain_only_tied_reader(launch):
@@ -191,7 +186,6 @@ def test_split_bias_at_stored_partials(launch):
     stored = partials.cpu().double()
     exact = stored.sum(0) + 0.25
     # Conservative error budget for summation within each slice and the ordered finish.
-    steps = capacity + 4
-    unit = 2 ** -24
-    error = steps * unit / (1 - steps * unit) * (stored.abs().sum(0) + 0.25)
-    assert torch.all((actual - exact).abs() <= error)
+    error = fp32_gamma(capacity + 4) * (stored.abs().sum(0) + 0.25)
+    assert_slots_close(actual, exact, rule=TRAINING_GRADIENT, what="split bias finish",
+                       cell=TrainingCell(magnitudes=error, narrow=False))

@@ -1,14 +1,17 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""Replay the activation workers and FP32 bias exchange on exact stored-operand cases."""
+"""Stored producer operands and analytic controls for activation gradients."""
+from dataclasses import replace
+
 import pytest
 import torch
 
 from fsla.operands.masks import PREFILL, Masks, pack_tokens, unpack_tokens
-from fsla.ops.produce import Produced, _bundle, _routing
+from fsla.ops.produce import Produced, _bundle
 from fsla.routing.producer import Routing, RoutingTerm
 from fsla.routing.types import entmax, softmax, tied
-from tests.oracle.stored_vjp import fp32_gamma, saved_vjp
+from tests.oracle.stored_vjp import saved_vjp
+from tests.oracle.tolerances import assert_bf16_publication
 
 
 def _cases():
@@ -95,144 +98,44 @@ def _fixture(routing, logical):
     return made, gradients
 
 
-def _butterfly(values, other=None):
-    """Replay the first-level FFMA, then the register tree and the two-sided lane shuffles."""
-    lanes = min(32, values.shape[-1] // 4)
-
-    def fragment(v):
-        return v.unflatten(-1, (-1, lanes, 4)).transpose(-1, -2).flatten(-3, -2)
-
-    x = fragment(values)
-    if other is not None:
-        lo, hi = x.chunk(2, dim=-2)
-        a, b = fragment(other).chunk(2, dim=-2)
-        x = (lo.double() * a.double() + (hi * b).double()).float()
-    while x.shape[-2] > 1:
-        a, b = x.chunk(2, dim=-2)
-        x = a + b
-    x = x.squeeze(-2)
-    distance = lanes // 2
-    while distance:
-        x = x + x[..., torch.arange(lanes) ^ distance]
-        distance //= 2
-    return x[..., :1]
-
-
-def _partials(values, lanes):
-    """Token group g owns g, g+groups, ... of a physical tile."""
-    groups = 128 // lanes
-    x = values.unflatten(2, (-1, 64 // groups, groups))
-    partial = torch.zeros_like(x[:, :, :, 0])
-    for row in x.unbind(3):
-        partial += row
-    while partial.shape[3] > 1:
-        a, b = partial.chunk(2, dim=3)
-        partial = a + b
-    return partial.squeeze(3)
+def _wide_boundary_fixture():
+    """Distinct exact gradients on both sides of digit 128, including live U8 zeros."""
+    term = RoutingTerm((entmax(2),), gain=False)
+    routing = Routing((256,), term, (term,), bias=True)
+    made, gradients = _fixture(routing, logical=1)
+    # An active pair in each half. Only the middle pair has a nonzero digit.
+    columns = [0, 127, 128, 255]
+    support = torch.zeros(2, 64, 2, 256, dtype=torch.bool)
+    support[:, 0, :, columns] = True
+    words = pack_tokens(support)
+    made = replace(made, masks=Masks(PREFILL, ((words,),), (words,)))
+    for side in (made.routes.write, made.routes.read):
+        side[0].data.zero_()
+        side[0].data[:, :, 0, columns[1:3]] = 255
+    expected = torch.zeros(2, 64, 2, 512, dtype=torch.bfloat16)
+    for side, values, dz in ((0, [8., 3., -3., 0.], [6., 1., -5., -2.]),
+                             (1, [0., 0., -4., 0.], [1., 1., -3., 1.])):
+        gradients[side][:, :, 0, columns] = torch.tensor(values)
+        expected[:, 0, :, [side * 256 + c for c in columns]] = torch.tensor(dz, dtype=torch.bfloat16)
+    return routing, made, gradients, expected
 
 
-def _replay(routing, made, gradients, root=torch.sqrt):
-    layout = routing.layout()
-    widths, codes, slots = _routing(layout)
-    b, h, t = made.routes.batch, made.routes.write_heads, made.routes.tokens
-    g = layout.read_terms
-    pitch = -(-(routing.columns() * h) // 16) * 16
-    z = torch.zeros(b, t, pitch, dtype=torch.bfloat16)
-    partials = torch.empty(b, h, t // 64, routing.columns())
-    owned = set()
-    column = maximum_slot = 0
-
-    def publish(data, start, lanes):
-        stop = start + data.shape[-1]
-        assert owned.isdisjoint(range(start, stop))
-        owned.update(range(start, stop))
-        for writer in range(h):
-            base = writer * routing.columns()
-            z[:, :, base + start:base + stop] = data[:, writer]
-        partials[..., start:stop] = _partials(data, lanes)
-
-    for row, code in enumerate(codes):
-        if code < 0:
-            continue
-        side, level = divmod(row, len(widths))
-        uses = [side] if side else [s for s in range(g + 1) if not s or codes[s * len(widths) + level] < 0]
-        read = side > 0
-        block = (made.routes.read if read else made.routes.write)[level]
-        index = slice(side - 1, None, g) if read else slice(None)
-        units = block.data[:, index].float() * (1 / 255)
-        plain = next((s for s in uses if level or slots[s] < 0), None)
-        if plain is None:
-            maximum = made.maxima[:, :, maximum_slot]
-            maximum_slot += 1
-        else:
-            maximum = (made.routes.read[level].scale[:, plain - 1::g] if plain
-                       else made.routes.write[level].scale)
-        p = units * maximum.unsqueeze(-1)
-        lanes = min(32, p.shape[-1] // 4)
-        tokens = torch.arange(t)
-        words = made.masks.entry(side - 1 if side else g, level)
-        active = (maximum[..., None] > 0) & (torch.arange(p.shape[-1]) < widths[level])
-        if words is not None:
-            active &= ((words[:, :, tokens // 32] >> (tokens % 32)[:, None]) & 1).bool()
-        contributes = active if code == 2 else active & (units != 0)
-        dp = torch.zeros_like(p)
-        for use in uses:
-            da = gradients[2 * level + 1][:, use - 1::g] if use else gradients[2 * level]
-            da = torch.where(contributes, da, 0.)
-            slot = -1 if level else slots[use]
-            if slot < 0:
-                dp += da
-            else:
-                gain = made.gain[:, :, slot, :, None]
-                dp = (dp.double() + da.double() * gain.double()).float()
-                publish(_butterfly(torch.where(units != 0, da, 0.), p) * -torch.expm1(-gain),
-                        layout.packed_router_width + slot, lanes)
-        weight = active.float() if code == 2 else root(p) * active if code else units * active
-        total = _butterfly(weight)
-        inverse = torch.where(total > 0, total, 1.).reciprocal()
-        mean = _butterfly(weight, dp) * inverse
-        if not code:
-            weight = weight * inverse
-        width = widths[level]
-        publish((weight * (dp - mean))[..., :width], column, lanes)
-        column += width
-    assert owned == set(range(routing.columns())) and maximum_slot == made.maxima.shape[2]
-    return z, partials
-
-
-def _accumulate(partials, initial):
-    slots = torch.zeros(4, *initial.shape)
-    for i, tile in enumerate(partials.transpose(1, 2).flatten(0, 1)):
-        slots[i % 4] += tile
-    return initial + ((slots[0] + slots[2]) + (slots[1] + slots[3]))
-
-
-def _check_published(actual, expected, error):
-    """Round the endpoints once. Slots in a single BF16 bin still require bitwise agreement."""
-    lower = (expected - error).bfloat16()
-    upper = (expected + error).bfloat16()
-    outside = (actual < lower) | (actual > upper) | ~actual.isfinite()
-    assert not outside.any(), f"{outside.sum().item()} BF16 gradients outside the FP32 rounding interval"
-
-
-def _bias_interval(expected, error, initial):
-    tiles = expected.shape[0] * (expected.shape[1] // 64)
-    # Use the producer oracle's tile and finish bound, including the existing destination.
-    magnitude = (expected.abs() + error).sum((0, 1))
-    rounding = torch.where(magnitude != 0, fp32_gamma(64 + tiles + 4) * (magnitude + abs(initial)), 0.)
-    return expected.sum((0, 1)) + initial, error.sum((0, 1)) + rounding
+def test_wide_boundary_fixture_has_exact_gradients():
+    routing, made, gradients, expected = _wide_boundary_fixture()
+    read, write = (tuple(x.transpose(1, 2) for x in gradients[i::2]) for i in (1, 0))
+    assert torch.equal(saved_vjp(made, routing, read, write), expected.double())
 
 
 def test_publication_interval_keeps_exact_zeros_and_unambiguous_roundings():
     expected = torch.tensor([0., 0., 1.], dtype=torch.float64)
     error = torch.tensor([0., 2.0 ** -22, 2.0 ** -22], dtype=torch.float64)
     actual = torch.tensor([0., 2.0 ** -23, 1.], dtype=torch.bfloat16)
-    _check_published(actual, expected, error)
+    assert_bf16_publication(actual, expected, error, what="planted publication")
     for index, bad in enumerate((2.0 ** -23, 2.0 ** -21, 1. + 2.0 ** -7)):
         wrong = actual.clone()
         wrong[index] = bad
-        with pytest.raises(AssertionError, match="1 BF16 gradients"):
-            _check_published(wrong, expected, error)
+        with pytest.raises(AssertionError, match="1 of 3 slots"):
+            assert_bf16_publication(wrong, expected, error, what="planted publication")
 
 
 def test_softmax_normalizes_surviving_digits_without_changing_gain_derivative():
@@ -251,19 +154,3 @@ def test_softmax_normalizes_surviving_digits_without_changing_gain_derivative():
     torch.testing.assert_close(expected[:, 0, :, :3], dz.expand(2, 2, 3))
     gain = 0.25 * (3. - 2. * 128 / 255) * -torch.expm1(torch.tensor(-2., dtype=torch.float64))
     torch.testing.assert_close(expected[:, 0, :, 6], gain.expand(2, 2))
-    z, _ = _replay(routing, made, gradients)
-    assert torch.equal(z[:, :1, :16], expected[:, :1].flatten(2).bfloat16())
-
-
-@pytest.mark.parametrize("routing", list(_cases()))
-def test_activation_workers(routing):
-    made, gradients = _fixture(routing, 69)
-    z, partials = _replay(routing, made, gradients)
-    read, write = (tuple(x.transpose(1, 2) for x in gradients[i::2]) for i in (1, 0))
-    expected = saved_vjp(made, routing, read, write)
-    width = expected.shape[2] * expected.shape[3]
-    assert torch.equal(z[:, :, :width], expected.flatten(2).bfloat16())
-    assert not z[:, :, width:].any() and not z[:, 69:].any()
-    assert torch.equal(partials.double(), expected.unflatten(1, (-1, 64)).sum(2).transpose(1, 2))
-    initial = torch.full(expected.shape[2:], 0.25)
-    assert torch.equal(_accumulate(partials, initial).double(), expected.sum((0, 1)) + initial)

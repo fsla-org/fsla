@@ -33,7 +33,6 @@ from fsla_devtools.compare import Cell, Layout
 
 import fsla
 from fsla.operands.masks import masks_and_density
-from fsla.ops.constants import READOUT_EPS
 from fsla.ops.produce import _admitted, produce_prefill
 from fsla.ops.window import window_of
 from fsla.routing.composition import compose
@@ -42,7 +41,7 @@ from measure.cells import by_name, realize
 from measure.cells.decode import seed
 from measure.cells.layer import build as build_layer
 from measure.subjects import bundle_of, dense_levels
-from tests.oracle.cells import ReadoutCell, state_quantum, state_rounded
+from tests.oracle.cells import chunked_prefill_cells
 from tests.oracle.chunked import recurrence
 from tests.oracle.tolerances import PREFILL_READOUT, PREFILL_STATE
 
@@ -166,13 +165,7 @@ def prefill_cells(read, write, v, y, state, entry, read_terms) -> dict[str, Cell
     magnitudes streamed in the recurrence's chunks: the recurrence on ``|v|`` and ``|entry|`` is the readout's numerator and
     denominator and the state's magnitude, and the state's ``upstream_atol`` is the store's rounding, twice the oracle
     state's s24 quantum."""
-    widths = tuple(x.shape[-1] for x in write)
-    mags = recurrence(v.abs(), read, write, widths, entry=None if entry is None else entry.abs())
-    over = mags.mass.unsqueeze(-1) + READOUT_EPS
-    magnitudes = (mags.num + y.double().abs() * mags.mass.unsqueeze(-1)) / over
-    readout = ReadoutCell(read_terms=read_terms, magnitudes=magnitudes, upstream_atol=0.0, layout=_layout())
-    stored = 2.0 * state_quantum(state_rounded(state))
-    return {"y": readout, "state": Cell(magnitudes=mags.state, upstream_atol=stored)}
+    return chunked_prefill_cells(read, write, v, y, state, entry, read_terms, layout=_layout())
 
 
 def gpu_producer_fp64_recurrence(call: Call):

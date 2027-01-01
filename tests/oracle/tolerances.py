@@ -38,7 +38,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 import torch
-from fsla_devtools.compare import Cell, Clause, Rule
+from fsla_devtools.compare import Cell, Clause, Rule, allowances, assert_slots_close
 
 #: The derived bf16 family budget. See the module docstring for the derivation.
 BF16_RTOL = 1e-2
@@ -85,6 +85,13 @@ def _derive_decode_y(reference, cell):
     """Add one BF16 output rounding to each measured Decode clause."""
     rounding = bf16_rounding(reference.double().abs())
     return tuple(Clause(atol=clause.atol + rounding, rtol=clause.rtol) for clause in DECODE_Y_MEASURED)
+
+
+# Preserve the decode geometry and graph pair limits while checking each result
+# independently against DECODE_Y. The analytic mass case keeps its relative bound.
+DECODE_PAIR_RTOL = 0.016
+DECODE_PAIR_ATOL = 1e-5
+DECODE_POWER_OF_TWO_MASS = Rule("decode power-of-two mass", clauses=(Clause(atol=0, rtol=1e-6),))
 
 
 #: Blake (2026-12-21), on charging the bf16 output's rounding, as the prefill's readout does: "ok".
@@ -422,6 +429,63 @@ class TrainingCell(Cell):
 
 ATTENTION_GRADIENT = Rule("attention gradient", (), lambda ref, cell: (Clause(atol=attention_error(ref, cell)),))
 TRAINING_GRADIENT = Rule("training output and gradients", (), _training_error)
+
+
+def assert_bf16_publication(actual, reference, error, *, what):
+    """Check the BF16 image of the independent FP32 error interval."""
+    lower = (reference - error).bfloat16().double()
+    upper = (reference + error).bfloat16().double()
+    center, radius = (lower + upper) * 0.5, (upper - lower) * 0.5
+    assert_slots_close(actual, center, rule=TRAINING_GRADIENT,
+                       cell=TrainingCell(magnitudes=radius, narrow=False), what=what)
+
+
+_PAIR_DISTANCE = Rule("paired implementation distance", (), lambda ref, cell: (Clause(atol=cell.magnitudes),))
+
+
+def assert_slot_distance(left, right, bound, *, what):
+    assert_slots_close(left, right, rule=_PAIR_DISTANCE, cell=Cell(magnitudes=bound), what=what)
+
+
+def assert_oracle_pair(left, right, reference, *, rule, what, cell=None, pair_atol=None,
+                       other_reference=None, other_cell=None):
+    """Anchor both results. If their inputs differ, include the oracle difference in the pair bound."""
+    assert_slots_close(left, reference, rule=rule, cell=cell, what=f"{what} left")
+    bound, _ = allowances(reference, rule, cell)
+    if other_reference is None:
+        other_reference, other_cell = reference, cell
+        bound = 2 * bound
+    else:
+        other_bound, _ = allowances(other_reference, rule, other_cell)
+        bound = bound + other_bound + (reference.double() - other_reference.double()).abs()
+    assert_slots_close(right, other_reference, rule=rule, cell=other_cell, what=f"{what} right")
+    assert_slot_distance(left, right, bound if pair_atol is None else bound.clamp(max=pair_atol), what=what)
+
+
+def segmented_readout_distance(reference, cell):
+    """Compare reassociated readouts using their publication gap and per-slot rounding."""
+    y = reference.double().abs()
+    publication = cell.upstream_atol
+    return publication + _PREFILL_FP32_ROUNDING * (cell.magnitudes + y) * 2 + 2 * bf16_rounding(y + publication)
+
+
+# These compact-versus-tiled producer limits are tighter than the sum of their
+# independent bounds on the shared FP64 projection.
+PRODUCE_PAIR_SCALE = 1e-4
+PRODUCE_PAIR_VALUES_RTOL = 2.0 ** -6
+PRODUCE_PAIR_VALUES_ATOL = 1e-3
+
+
+def projected_readout_reference(readout, rule, cell, weight):
+    """Propagate the readout's slot error through an FP32 GEMM and BF16 output."""
+    readout_bound, _ = allowances(readout, rule, cell)
+    x, error = readout.double().flatten(2), readout_bound.flatten(2)
+    w = weight.double().T
+    product_error = error @ w.abs()
+    magnitude = (x.abs() + error) @ w.abs()
+    # Charge a full FP32 ulp per term, as for the training projection.
+    steps = x.shape[-1] * 2.0 ** -23
+    return x @ w, TrainingCell(magnitudes=product_error + steps / (1 - steps) * magnitude, narrow=True)
 
 
 #: Backward interfaces with no approved arithmetic budget require exact equality for diagnostics.

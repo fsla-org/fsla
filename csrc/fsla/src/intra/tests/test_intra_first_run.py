@@ -12,6 +12,7 @@ import math
 
 import pytest
 import torch
+from fsla_devtools.compare import Cell, assert_slots_close
 
 from csrc.fsla.src.intra.tests.shapes import SWAPPED, shaped
 
@@ -90,7 +91,7 @@ def _check_intra(routes, values):
     from fsla.ops.window import window_of
     from tests.descriptors import call_descriptor
     from tests.oracle.cells import sum_terms
-    from tests.oracle.tolerances import INTRA_MAGNITUDE
+    from tests.oracle.tolerances import INTRA_DEN, INTRA_NUM
 
     B, T, H = routes.batch, routes.tokens, routes.write_heads
     num = torch.zeros((B, H, T, values.shape[-1]), dtype=torch.float32, device=values.device)
@@ -107,5 +108,5 @@ def _check_intra(routes, values):
     want_num, want_den, magnitude = (sum_terms(routes, x) for x in (want_num, want_den, magnitude))
     got_num, got_den = num.transpose(1, 2).double(), den.transpose(1, 2).double()
     assert bool((want_den > 0).any()), "the cell has no within-window mass to compare"
-    assert bool(((got_den - want_den).abs() <= INTRA_MAGNITUDE * want_den).all()), "den"
-    assert bool(((got_num - want_num).abs() <= INTRA_MAGNITUDE * magnitude).all()), "num"
+    assert_slots_close(got_den, want_den, rule=INTRA_DEN, cell=Cell(magnitudes=want_den), what="intra denominator")
+    assert_slots_close(got_num, want_num, rule=INTRA_NUM, cell=Cell(magnitudes=magnitude), what="intra numerator")
