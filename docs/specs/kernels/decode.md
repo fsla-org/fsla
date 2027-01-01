@@ -34,6 +34,25 @@ all input rows, scales and values. Read-only inputs may alias. A caller handing 
 stream orders its steps. The step records use of the state plane and both scratch buffers on the
 consuming stream so they survive a release of the sequence while the step is in flight.
 
+### Read terms and numerical limits
+
+Recurrent decode accepts **1, 2, 4, 8 or 16 read terms per write head**. A layer that continues a prefill
+with decode must use one of these counts for both calls.
+
+The sum of the read coefficients for each leaf must fit in FP32 before it multiplies the state.
+For example, two terms that each assign weight 2¹²⁷ to the same leaf overflow this sum. With a fresh
+unit value deposited at weight 2⁻¹⁶, the exact numerator and mass would each be 2¹¹². The earlier
+overflow can still make the output nonfinite.
+
+For a leaf outside the write digit support, decode saves bandwidth by omitting the low mantissa byte.
+The resulting truncation rounds toward negative infinity. A large channel can set a coarse quantum
+for the other channels in its group of 32. For example, a unit deposit of `(65536, 1, -1)` with the
+remaining channels zero is exactly representable. A later read of that leaf alone reconstructs
+`(65536, 0, -4)` before normalization. Such inputs can exceed the measured decode output tolerances.
+
+Live write digits select both mantissa planes even if the write scale is zero. An effective write
+weight of zero leaves every stored byte unchanged, including the exponent of a group rounded to zero.
+
 ### <a id="its-cells"></a>Its cells
 
 The step is measured and priced on DECODE CELLS, a cell kind of their own in fsla-devtools' registry (`decode.json`):

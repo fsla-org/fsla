@@ -293,7 +293,10 @@ struct Walk {
       constexpr int k = decltype(i)::value;
       sums.value[k] = fmaf(read, v[k], sums.value[k]);
     });
-    if (deposit) store(Record{leaf.bases, from, channel}, write && channel < Channels, mass, v);
+    //: Live write digits select the full read even at zero scale. Only a nonzero deposit
+    //: may re-encode the leaf, since rounding a zero group again can change its exponent.
+    if (deposit)
+      store(Record{leaf.bases, from, channel}, write && w != 0.0f && channel < Channels, mass, v);
   }
 
   __device__ __forceinline__ static Sums run(const Arguments& args, ops::SmemAddr table,

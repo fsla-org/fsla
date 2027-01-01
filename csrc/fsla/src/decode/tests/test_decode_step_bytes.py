@@ -242,6 +242,42 @@ def test_read_only_negative_endpoint(width, ctas):
     assert torch.equal(y, values)
 
 
+@pytest.mark.parametrize("ctas", [1, 2])
+def test_zero_write_scale_preserves_page_bytes_and_full_read(ctas):
+    """Live write digits still select the full read when their scale is zero."""
+    import fsla
+    from fsla.operands.factors import RouteFactors
+    from fsla.ops import decode as decode_ops
+    from fsla.state_format import EXP_AT, bytes_equal, encode_pages, page_layout
+    from fsla.topology import Topology
+
+    topology = Topology((32,))
+    row = torch.zeros((1, 1, 1, 32), device="cuda")
+    row[..., 1] = 1
+    write = row.clone()
+    write[..., 0] = 1
+    routes = RouteFactors.from_levels(topology, (row,), (write,), decode=True)
+    values = torch.ones((1, 1, 1, 32), dtype=torch.bfloat16, device="cuda")
+    state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=32, device=values.device)
+    launch, _ = _launch(routes, values, state)
+    launch = replace(launch, write_scale=(torch.zeros_like(launch.write_scale[0]),))
+
+    # Leaf zero rounds to zero mantissas at exponent -126. Re-encoding it would change that byte to zero.
+    # Leaf one's second channel needs the low byte of its mantissa to survive the read.
+    pages = torch.zeros((1, 2, 16, 33), dtype=torch.float32)
+    pages[0, 0, 0, 0] = 2.0**-128
+    pages[0, 0, 0, -1] = 2.0**-100
+    pages[0, 0, 1, 0] = 256
+    pages[0, 0, 1, 1] = 2.0**-7
+    pages[0, 0, 1, -1] = 1
+    entry = encode_pages(pages)
+    assert entry[0, 0, page_layout(32).tail(0) + EXP_AT] == 0x82
+    launch.state_plane.copy_(entry)
+    y = decode_ops.step(launch, ctas=ctas)
+    assert bytes_equal(launch.state_plane.cpu(), entry)
+    assert y[0, 0, 0, 1].item() == 2.0**-7
+
+
 def test_a_leaf_not_written_keeps_its_bytes():
     """The step stores only the leaves the write side touches: every other leaf's bytes are the entry's, exactly."""
     import fsla
