@@ -11,7 +11,15 @@ import torch
 import torch.nn as nn
 
 from fsla.routing.projection import RouterLayout
-from fsla.routing.types import ReadEntry, RoutingActivation, Tied, _checked_activation, activation_properties
+from fsla.routing.types import (
+    EntmaxActivation,
+    ReadEntry,
+    RoutingActivation,
+    SoftmaxActivation,
+    Tied,
+    _checked_activation,
+    activation_properties,
+)
 from fsla.topology import Topology
 
 __all__ = ["Routing", "RoutingTerm"]
@@ -81,6 +89,47 @@ class Routing:
             reads.append(term._resolve(write[i] if type(a) is Tied else a for i, a in enumerate(term.levels)))
         object.__setattr__(self, "write", self.write._resolve(write))
         object.__setattr__(self, "read", tuple(reads))
+
+    def to_dict(self) -> dict:
+        """Return a JSON declaration with resolved gains and explicit ties."""
+        def level(entry):
+            if isinstance(entry, Tied):
+                return {"type": "tied"}
+            if isinstance(entry, EntmaxActivation):
+                return {"type": "EntmaxActivation", "alpha": entry.alpha}
+            return {"type": "SoftmaxActivation"}
+
+        def term(value):
+            return {"type": "RoutingTerm", "levels": [level(x) for x in value.levels], "gain": value.gain}
+
+        return {
+            "type": "Routing", "widths": list(self.widths), "write": term(self.write),
+            "read": [term(t) for t in self.read], "gain_bias_init": self.gain_bias_init, "bias": self.bias,
+        }
+
+    @classmethod
+    def from_dict(cls, declaration: dict) -> Routing:
+        """Build a routing from its JSON declaration using only routing constructors."""
+        def level(value):
+            match value:
+                case {"type": "SoftmaxActivation"} if len(value) == 1:
+                    return SoftmaxActivation()
+                case {"type": "EntmaxActivation", "alpha": alpha} if len(value) == 2:
+                    return EntmaxActivation(alpha)
+                case {"type": "tied"} if len(value) == 1:
+                    return Tied()
+            raise ValueError(f"invalid routing level {value!r}")
+
+        def term(value):
+            match value:
+                case {"type": "RoutingTerm", "levels": list(levels), **options}:
+                    return RoutingTerm(tuple(level(x) for x in levels), **options)
+            raise ValueError(f"invalid routing term {value!r}")
+
+        match declaration:
+            case {"type": "Routing", "widths": list(widths), "write": write, "read": list(read), **options}:
+                return cls(tuple(widths), term(write), tuple(term(t) for t in read), **options)
+        raise ValueError("expected a Routing declaration")
 
     @cached_property
     def topology(self) -> Topology:

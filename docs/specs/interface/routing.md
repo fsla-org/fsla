@@ -23,6 +23,11 @@ Each term has one entry per level. A write entry is an activation. A read entry 
 `tied()`. <a id="tied-copies"></a>A tied entry takes the write activation's solve and digits before any gain.
 Each term has its own materialized rows and scale. Tying level zero leaves the two gains independent.
 
+`Routing.to_dict()` returns a JSON declaration. Its `type` tags name `Routing`, `RoutingTerm`,
+`SoftmaxActivation`, `EntmaxActivation` (with `alpha`) and `tied`. Arrays preserve level and read
+order. The declaration includes the resolved gains, `gain_bias_init` and `bias`.
+`Routing.from_dict()` reconstructs these values through the same constructors as a Python declaration.
+
 Both sides accept nonnegative activations without a sum constraint. Construction checks that every
 activation has a nonnegative registry row and a producer solve, every term has the declared depth and
 each width is between 1 and 256. <a id="untied-zeros"></a>Untied read and write entries may both make
