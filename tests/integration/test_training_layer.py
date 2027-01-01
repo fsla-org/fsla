@@ -14,10 +14,9 @@ from fsla.ops.window import window_of
 from measure.cells import by_name
 from measure.cells.layer import build
 from measure.training import TrainingCall, fixture
-from tests.oracle.tolerances import BACKWARD_DIAGNOSTIC
+from tests.oracle.layer_training import Call, training
 
 pytestmark = pytest.mark.cuda
-_OWED = pytest.mark.requires_kernel("intra_backward", "produce_prefill_backward")
 
 
 def _tail(layer, hidden, strategy):
@@ -31,19 +30,21 @@ def _tail(layer, hidden, strategy):
     layer.execution = choose
     x = hidden.detach().requires_grad_()
     layer.zero_grad(set_to_none=True)
-    y, continuation = layer(x)
+    with _observe_execution() as executions:
+        y, continuation = layer(x)
     assert continuation.state is None
     y[:, 4096:].float().sum().backward()
     assert selected == [strategy]
     assert x.grad[:, :4096].any(), "the tail loss must differentiate earlier writes"
-    gradients = {"hidden": x.grad}
+    gradients = {"hidden_states": x.grad}
     for name, param in layer.named_parameters():
         assert param.grad is not None and torch.isfinite(param.grad).all(), name
         gradients[name] = param.grad
-    return gradients
+    dy = torch.zeros_like(y)
+    dy[:, 4096:] = 1
+    return gradients, Call(TrainingCall(layer, x, dy), executions[0])
 
 
-@_OWED
 @pytest.mark.parametrize("forward", [fsla.HeadFirst, fsla.TokenFirst])
 @pytest.mark.parametrize("backward", [fsla.ReadFirst, fsla.WriteFirst])
 def test_tail_reaches_earlier_writes_and_parameter_update(forward, backward):
@@ -53,11 +54,12 @@ def test_tail_reaches_earlier_writes_and_parameter_update(forward, backward):
     layer = fsla.FSLA(routing, hidden_size=128, num_heads=2, d_v=64).cuda().train()
     hidden = torch.randn(1, 4160, 128, device="cuda", dtype=torch.bfloat16)
     split = fsla.TrainingStrategy(forward(max_heads=1, max_tokens=4096), backward())
-    actual = _tail(layer, hidden, split)
-    whole = _tail(layer, hidden, fsla.TrainingStrategy(fsla.HeadFirst(), fsla.ReadFirst()))
-    assert actual.keys() == whole.keys()
-    for key, grad in actual.items():
-        assert_slots_close(grad, whole[key], rule=BACKWARD_DIAGNOSTIC, what=key)
+    actual, call = _tail(layer, hidden, split)
+    whole, _ = _tail(layer, hidden, fsla.TrainingStrategy(fsla.HeadFirst(), fsla.ReadFirst()))
+    reference, cells = training.reference(call)
+    del reference["output"]
+    _compare(actual, reference, cells, "segmented")
+    _compare(whole, reference, cells, "whole")
 
     before = layer.v_proj.weight.detach().clone()
     torch.optim.SGD(layer.parameters(), lr=1.0).step()
@@ -79,10 +81,11 @@ def _replay_fixture(terms):
     return fixture(build(cell))
 
 
-def _compare(actual, expected, label):
+def _compare(actual, expected, cells, label):
     assert actual.keys() == expected.keys()
     for name, value in actual.items():
-        assert_slots_close(value.detach(), expected[name].detach(), rule=BACKWARD_DIAGNOSTIC, what=f"{label}.{name}")
+        assert_slots_close(value.detach(), expected[name], rule=training.slots[name], cell=cells[name],
+                           what=f"{label}.{name}")
 
 
 def _replay(call, phase, stream):
@@ -122,17 +125,23 @@ def _replay(call, phase, stream):
             if phase != "forward":
                 call.dy.copy_(dy.roll(-shift, dims=1))
         # Always rebuild the eager forward. A corrupt retained graph cannot be its own reference.
-        expected = run()
+        with _observe_execution() as executions:
+            eager = run()
+        # Independent reductions can reassociate. Anchoring every branch to the
+        # same FP64 result also bounds their pairwise difference by twice its allowance.
+        selection, = executions
+        reference, cells = training.reference(Call(call, selection), forward_only=phase == "forward")
+        _compare(eager, reference, cells, "eager")
         if initial is not None:
-            _compare(run(initial), expected, "retained")
+            _compare(run(initial), reference, cells, "retained")
         graph.replay()
-        _compare(captured, expected, phase)
+        _compare(captured, reference, cells, phase)
+        del eager, reference, cells
         assert all(value.grad is None for value in targets.values())
         for i, (value, original) in enumerate(saved):
             assert torch.equal(value, original), f"retained forward save {i} changed"
 
 
-@_OWED
 @pytest.mark.parametrize("terms,split", [(1, False), (4, False), (4, True), (2, True)],
                          ids=["default-one", "default-four", "segmented-four", "segmented-tail"])
 @pytest.mark.parametrize("phase", ["forward", "backward", "step"])
@@ -185,7 +194,6 @@ def _observe_bindings(monkeypatch):
     return seen
 
 
-@_OWED
 @pytest.mark.parametrize("segments", [1, 3])
 @pytest.mark.parametrize("edges", ["all", "input", "output"])
 @pytest.mark.parametrize("order", [fsla.ReadFirst, fsla.WriteFirst])
@@ -233,7 +241,6 @@ def test_retained_pullback_uses_only_requested_edges(monkeypatch, segments, edge
             assert not layer.o_proj.weight.grad.view(16, 3, 8)[:, :, 5:].any()
 
 
-@_OWED
 @pytest.mark.parametrize("forward", [fsla.HeadFirst, fsla.TokenFirst])
 @pytest.mark.parametrize("scan", [fsla.ReadFirst, fsla.WriteFirst])
 def test_training_peak_covers_requested_bytes_and_unique_workspace_storage(monkeypatch, forward, scan):

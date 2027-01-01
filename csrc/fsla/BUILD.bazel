@@ -13,11 +13,12 @@ load("//csrc/fsla/src/carry_backward_read/blackwell:arms.bzl", "CARRY_BACKWARD_R
 load("//csrc/fsla/src/carry_backward_write/blackwell:arms.bzl", "CARRY_BACKWARD_WRITE_KERNEL", "CARRY_BACKWARD_WRITE_KEY")
 load("//csrc/fsla/src/carry_plan/blackwell:arms.bzl", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
 load("//csrc/fsla/src/decode/blackwell:arms.bzl", "DECODE_KERNEL", "DECODE_KEY")
+load("//csrc/fsla/src/intra_backward/blackwell:arms.bzl", "INTRA_BACKWARD_KERNEL", "INTRA_BACKWARD_KEY")
 load("//csrc/fsla/src/intra/blackwell:arms.bzl", "INTRA_KERNEL", "INTRA_KEY")
 load("//csrc/fsla/src/produce_decode/blackwell:arms.bzl", "PRODUCE_DECODE_KERNEL", "PRODUCE_DECODE_KEY")
 load("//csrc/fsla/src/produce_prefill/blackwell:arms.bzl", "PRODUCE_PREFILL_KERNEL", "PRODUCE_PREFILL_KEY")
+load("//csrc/fsla/src/produce_prefill_backward/blackwell:arms.bzl", "PRODUCE_PREFILL_BACKWARD_AUX", "PRODUCE_PREFILL_BACKWARD_KERNEL", "PRODUCE_PREFILL_BACKWARD_KEY")
 load("//csrc/fsla/src/readout/blackwell:arms.bzl", "READOUT_KERNEL", "READOUT_KEY")
-load("//csrc/fsla/src/intra_backward/blackwell:arms.bzl", "INTRA_BACKWARD_KERNEL", "INTRA_BACKWARD_KEY")
 load("//csrc/fsla/src/readout_backward/blackwell:arms.bzl", "READOUT_BACKWARD_KERNEL", "READOUT_BACKWARD_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
 load(":units.bzl", "HAND_UNITS")
@@ -63,7 +64,7 @@ include_root(
 #: each shipped kernel's selection header and Python table (docs/guides/build-graph.md#arms)
 fsla_headers(
     name = "generated",
-    arm_families = [":%s_%s" % (kernel, part) for kernel in KERNELS for part in ("selection", "table")],
+    arm_families = [":%s_%s" % (kernel, part) for kernel in KERNELS + PRODUCE_PREFILL_BACKWARD_AUX.keys() for part in ("selection", "table")],
 )
 
 #: THE KERNELS' SOURCES: the files the units compile from -- every hand unit (`csrc/fsla/units.bzl`'s `HAND_UNITS`) and
@@ -283,6 +284,40 @@ kernel_arms(
         "deps": UNIT_DEPS,
     }),
 )
+
+kernel_arms(
+    name = "produce_prefill_backward",
+    arms_file = ":produce_prefill_backward_arm_plan",
+    built_archs = BUILT_ARCHS,
+    impls = ["blackwell"],
+    includer = "produce_prefill_backward/produce_prefill_backward.cu",
+    kernel = PRODUCE_PREFILL_BACKWARD_KERNEL,
+    key = PRODUCE_PREFILL_BACKWARD_KEY,
+    unit = json.encode({
+        "arm_header": "produce_prefill_backward/blackwell/produce_prefill_backward_arm.cuh",
+        "define": "FSLA_ACTIVATION_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": UNIT_DEPS,
+    }),
+)
+
+[
+    kernel_arms(
+        name = family,
+        arms_file = "//csrc/fsla/src/produce_prefill_backward/blackwell:%s_arm_rows.json" % role,
+        built_archs = BUILT_ARCHS,
+        impls = ["blackwell"],
+        includer = "produce_prefill_backward/produce_prefill_backward.cu",
+        key = key,
+        unit = json.encode({
+            "arm_header": "produce_prefill_backward/blackwell/produce_prefill_backward_%s_arm.cuh" % role,
+            "define": "FSLA_%s_ARM_DEFINE" % role.upper(),
+            "copts": NVCC_FLAGS,
+            "deps": UNIT_DEPS,
+        }),
+    )
+    for family, (role, key) in PRODUCE_PREFILL_BACKWARD_AUX.items()
+]
 
 kernel_arms(
     name = "readout",

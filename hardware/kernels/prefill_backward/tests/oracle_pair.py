@@ -16,7 +16,7 @@ from tests.oracle.backward_inputs import attention_inputs, destinations, pair, s
 from tests.oracle.backward_reference import carry_backward_reference, intra_backward_reference, readout_seeds
 from tests.oracle.tolerances import ATTENTION_GRADIENT, AttentionGradientCell, IntraGradientCell, ReverseCell
 
-__all__ = ["composed"]
+__all__ = ["composed", "gradient_cells"]
 
 
 @torch.no_grad()
@@ -46,7 +46,8 @@ def _subject(fixture):
     return result
 
 
-def _gradient_cells(call, operands, local, dots, mass, logical_channels):
+def gradient_cells(call, operands, local, dots, mass, logical_channels, *, entry=None, terminal=None, total=None,
+                   projection=0):
     """Propagate operand magnitudes through the same causal and cross-window partitions."""
     routes = call.made.routes
     widths = routes.topology.padded_widths
@@ -55,8 +56,8 @@ def _gradient_cells(call, operands, local, dots, mass, logical_channels):
     slices = -(-channels // share)
     leaves = prod(widths)
     absolute = (*operands[:-1], mass)
-    dr, _ = read_magnitudes(absolute, None)
-    dw, dv, _ = write_magnitudes(absolute, None)
+    dr, _ = read_magnitudes(absolute, entry)
+    dw, dv, previous = write_magnitudes(absolute, terminal)
     dv[..., logical_channels:] = 0
     local[2][..., logical_channels:] = 0
     scanned = destinations(call, read=dr, write=dw, values=dv)
@@ -67,13 +68,13 @@ def _gradient_cells(call, operands, local, dots, mass, logical_channels):
     for key, plane in scanned.items():
         side = key.split(".")[0]
         pushes = leaves // 16 if side == "values" else slices * (leaves // widths[int(key.split(".")[1])])
-        scan = ReverseCell(magnitudes=plane, depth=len(widths), tokens=routes.tokens, share=share,
+        scan = ReverseCell(magnitudes=plane, depth=len(widths), tokens=total or routes.tokens, share=share,
                            pushes=pushes, terms=routes.read_terms, leaves=leaves)
         intra = IntraGradientCell(magnitudes=within[key], dot=products.get(key), channels=channels,
                                   depth=len(widths), terms=routes.read_terms, tokens=min(call.tokens, operands[4]),
                                   write=side == "write")
-        cells[key] = AttentionGradientCell(scan=scan, intra=intra, side=side)
-    return cells
+        cells[key] = AttentionGradientCell(scan=scan, intra=intra, side=side, projection=projection)
+    return cells, previous
 
 
 def _reference(fixture):
@@ -90,7 +91,7 @@ def _reference(fixture):
     values = cv + iv
     values[..., saved.logical_channels:] = 0
     want = destinations(call, read=read, write=write, values=values)
-    cells = _gradient_cells(call, operands, local, dots, mass, saved.logical_channels)
+    cells, _ = gradient_cells(call, operands, local, dots, mass, saved.logical_channels)
     return _both(want), _both(cells)
 
 

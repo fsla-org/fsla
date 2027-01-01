@@ -125,7 +125,8 @@ def carry_backward_reference(read_levels, write_levels, v, widths, window,
 
 
 def intra_backward_reference(read_levels, write_levels, v, widths, window,
-                             d_num, d_den, *, with_magnitudes=False, mass_magnitude=None):
+                             d_num, d_den, *, with_magnitudes=False, mass_magnitude=None,
+                             numerator_magnitude=None):
     """The WITHIN-WINDOW half of every gradient -- what the intra backward computes.
 
     Returns ``(d_read, d_write, d_v)``; the within-window term touches no state.
@@ -153,7 +154,7 @@ def intra_backward_reference(read_levels, write_levels, v, widths, window,
               + d_den[:, sl].double().permute(0, 2, 1)[..., None])
         dA = gd * mask
         if with_magnitudes:
-            dn_abs = d_num[:, sl].double().abs()
+            dn_abs = d_num[:, sl].double().abs() if numerator_magnitude is None else numerator_magnitude[:, sl]
             dot = torch.einsum("brhv,bchv->bhrc", dn_abs, v[:, sl].double().abs()) * mask
             if mass_magnitude is not None:
                 dot += mass_magnitude[:, sl].permute(0, 2, 1)[..., None] * mask

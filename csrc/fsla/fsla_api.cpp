@@ -95,6 +95,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   // ---- the planner: the descriptors (host only) ------------
   m.def("fsla_carry_arms() -> int[][]");
   m.def("fsla_produce_decode_arms() -> int[][]");
+  m.def("fsla_produce_prefill_backward_arms() -> int[][]");
   m.def("fsla_produce_prefill_arms() -> int[][]");
   m.def("fsla_carry_backward_plan_arms() -> int[][]");
   m.def("fsla_carry_backward_read_arms() -> int[][]");
@@ -142,6 +143,7 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("produce_decode", TORCH_BOX(&fsla::produce_decode::run));
   m.impl("produce_prefill", TORCH_BOX(&fsla::produce_prefill::run));
   m.impl("fsla_produce_decode_arms", TORCH_BOX(&fsla::produce_decode::arms));
+  m.impl("fsla_produce_prefill_backward_arms", TORCH_BOX(&fsla::produce_prefill_backward::arms));
   m.impl("fsla_produce_prefill_arms", TORCH_BOX(&fsla::produce_prefill::arms));
   m.impl("fsla_carry_backward_plan_arms", TORCH_BOX(&fsla::carry_backward_plan::arms));
   m.impl("fsla_carry_backward_read_arms", TORCH_BOX(&fsla::carry_backward_read::arms));

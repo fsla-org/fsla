@@ -386,9 +386,10 @@ class AttentionGradientCell(Cell):
     scan: ReverseCell
     intra: IntraGradientCell
     side: str
+    projection: int
 
 
-def _attention_gradient(reference, cell):
+def attention_error(reference, cell):
     """Both paths share readout seeds and one final FP32 gradient addition.
 
     Use the larger readout allowance (24 FP32 steps) on absolute seed products
@@ -405,12 +406,31 @@ def _attention_gradient(reference, cell):
     absolute = cell.intra.dot if cell.intra.dot is not None else cell.intra.magnitudes
     # The local rounding factor on absolute seed errors uses the same reduction lengths.
     propagated = _derive_intra_gradient(reference, replace(cell.intra, magnitudes=absolute))[0].atol
-    upstream = (24 * u / (1 - 24 * u)) * (scan.magnitudes + carry + absolute + propagated)
+    factor = 1 / (1 - 24 * u)
+    if cell.projection:
+        # The layer first contracts its output gradient with the BF16 projection.
+        # Its signed result is rounded to BF16 before normalization.
+        factor *= (1 + U_BF16) / (1 - 2 * u * cell.projection)
+    upstream = (factor - 1) * (scan.magnitudes + carry + absolute + propagated)
     error = carry + local + upstream
-    return (Clause(atol=error + u * (reference.abs() + error)),)
+    return error + u * (reference.abs() + error)
 
 
-ATTENTION_GRADIENT = Rule("attention gradient", (), _attention_gradient)
+def _training_error(reference, cell):
+    """The propagated error at the final FP32 accumulator, plus its destination conversion."""
+    error = cell.magnitudes
+    if cell.narrow:
+        error = error + bf16_rounding(reference.abs() + error)
+    return (Clause(atol=error),)
+
+
+@dataclass(frozen=True, kw_only=True)
+class TrainingCell(Cell):
+    narrow: bool
+
+
+ATTENTION_GRADIENT = Rule("attention gradient", (), lambda ref, cell: (Clause(atol=attention_error(ref, cell)),))
+TRAINING_GRADIENT = Rule("training output and gradients", (), _training_error)
 
 
 #: Backward interfaces with no approved arithmetic budget require exact equality for diagnostics.
@@ -436,6 +456,7 @@ RULES = (
     INTRA_DEN,
     INTRA_GRADIENT,
     ATTENTION_GRADIENT,
+    TRAINING_GRADIENT,
     PREFILL_READOUT,
     PREFILL_STATE,
     READOUT_MODEL,

@@ -365,7 +365,47 @@ struct ArmFamily<family::IntraBackward> {
 };
 
 template <>
-struct ArmFamily<family::ProducePrefillBackward> : OwedMatcher<produce_prefill_backward::Kernel> {};
+struct ArmFamily<family::ProducePrefillBackward> {
+  using Facts = produce_prefill_backward::Facts;
+  using Read = produce_prefill_backward::Reader;
+  using Arm = std::array<int, 1>;
+  using Reach = fsla::plan::Reach<Arm, 5>;
+  static constexpr std::array<const char*, 1> fields = {"width"};
+  static constexpr const char* matcher = "csrc/fsla/src/common/plan/kernel_arms.h";
+  static constexpr int widths[] = {16, 32, 64, 128, 256};
+
+  static constexpr Arm key(const Arm& a) { return a; }
+
+  static constexpr Reach reach(const Facts& d) {
+    Reach out;
+    for (const auto& width :
+         {Read::width_1(d), Read::width_2(d), Read::width_3(d), Read::width_4(d)})
+      if (width.hi)
+        ladder(
+            width, 1, widths, std::size(widths), [&] { out.hole(); },
+            [&](std::size_t i) { out.arm({widths[i]}); });
+    return out;
+  }
+
+  //: A call can use one arm per distinct physical width. The sampled
+  //: representative is its first level, and the reflection checks them all.
+  static constexpr Arm arm(const Facts& d) { return reach(d).arms.arms[0]; }
+
+  static std::string read(const Facts& d) { return spell<produce_prefill_backward::Kernel>(d); }
+
+  static constexpr bool launch_reflects(const Facts& d) {
+    const auto actual = reach(d);
+    for (const auto& interval :
+         {Read::width_1(d), Read::width_2(d), Read::width_3(d), Read::width_4(d)}) {
+      if (!interval.lo) continue;
+      int width = widths[0];
+      while (width < interval.lo) width *= 2;
+      const auto end = actual.arms.arms + actual.arms.size();
+      if (std::find(actual.arms.arms, end, Arm{width}) == end) return false;
+    }
+    return !actual.gap;
+  }
+};
 
 template <>
 struct ArmFamily<family::ReadoutBackward> {

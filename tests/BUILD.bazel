@@ -6,6 +6,7 @@ load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "kernel_arms")
+load("//csrc/fsla/src/produce_prefill_backward/blackwell:arms.bzl", "PRODUCE_PREFILL_BACKWARD_BIAS_KEY", "PRODUCE_PREFILL_BACKWARD_HIDDEN_KEY", "PRODUCE_PREFILL_BACKWARD_KEY", "PRODUCE_PREFILL_BACKWARD_WEIGHT_KEY")
 load("//bazel:cuda.bzl", "cuda_unit")
 load("//bazel:defs.bzl", "host_toolchain_test", "pytest_tier", "runfiles_files", "tool_test", "tree_part")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
@@ -258,6 +259,199 @@ kernel_arms(
     }),
 )
 
+cc_library(
+    name = "pullback_headers",
+    hdrs = [
+        ":activation_probe_selection",
+        ":bias_probe_selection",
+        ":hidden_probe_selection",
+        ":weight_probe_selection",
+        "//csrc/fsla/src/produce_prefill_backward/blackwell:produce_prefill_backward_arm.cuh",
+        "//csrc/fsla/src/produce_prefill_backward/blackwell:produce_prefill_backward_bias_arm.cuh",
+        "//csrc/fsla/src/produce_prefill_backward/blackwell:produce_prefill_backward_hidden_arm.cuh",
+        "//csrc/fsla/src/produce_prefill_backward/blackwell:produce_prefill_backward_weight_arm.cuh",
+    ],
+    includes = ["generated", "integration/fixtures"],
+    deps = ["//csrc/fsla:headers"],
+)
+
+#: Compile the private activation and bias programs independently of numerical descriptor coverage.
+kernel_arms(
+    name = "activation_probe",
+    arms_file = "//csrc/fsla/src/produce_prefill_backward/blackwell:activation_arm_rows.json",
+    built_archs = BUILT_ARCHS,
+    impls = ["blackwell"],
+    includer = "the producer backward activation probe",
+    key = PRODUCE_PREFILL_BACKWARD_KEY,
+    unit = json.encode({
+        "arm_header": "produce_prefill_backward/blackwell/produce_prefill_backward_arm.cuh",
+        "define": "FSLA_ACTIVATION_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": [":pullback_headers"],
+    }),
+)
+
+fixture_arms_checks(
+    name = "activation_probe_check",
+    archs = BUILT_ARCHS,
+    declarations = ":fixture_arms_declarations",
+    family = "activation_probe",
+)
+
+kernel_arms(
+    name = "bias_probe",
+    arms_file = "//csrc/fsla/src/produce_prefill_backward/blackwell:bias_arm_rows.json",
+    built_archs = BUILT_ARCHS,
+    impls = ["blackwell"],
+    includer = "the producer backward bias probe",
+    key = PRODUCE_PREFILL_BACKWARD_BIAS_KEY,
+    unit = json.encode({
+        "arm_header": "produce_prefill_backward/blackwell/produce_prefill_backward_bias_arm.cuh",
+        "define": "FSLA_BIAS_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": [":pullback_headers"],
+    }),
+)
+
+fixture_arms_checks(
+    name = "bias_probe_check",
+    archs = BUILT_ARCHS,
+    declarations = ":fixture_arms_declarations",
+    family = "bias_probe",
+)
+
+kernel_arms(
+    name = "hidden_probe",
+    arms_file = "//csrc/fsla/src/produce_prefill_backward/blackwell:hidden_arm_rows.json",
+    built_archs = BUILT_ARCHS,
+    impls = ["blackwell"],
+    includer = "the producer backward hidden probe",
+    key = PRODUCE_PREFILL_BACKWARD_HIDDEN_KEY,
+    unit = json.encode({
+        "arm_header": "produce_prefill_backward/blackwell/produce_prefill_backward_hidden_arm.cuh",
+        "define": "FSLA_HIDDEN_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": [":pullback_headers"],
+    }),
+)
+
+write_file(
+    name = "hidden_probe_declarations",
+    out = "hidden_probe.declarations.json",
+    content = [json.encode({
+        "strict": True,
+        "declarations": [
+            {
+                "kernel": "fsla::produce_prefill_backward::blackwell::hidden_kernel<",
+                "rule": "expansion_slow_call",
+                "allow": 2,
+                "reason": "The two compiler TMEM deallocation traps are on the error paths at CTA exit.",
+            },
+            {
+                "kernel": "fsla::produce_prefill_backward::blackwell::hidden_kernel<",
+                "rule": "expansion_wide_integer",
+                "allow": 1,
+                "reason": "One batch offset per drain warp for a parent gradient pitch that can exceed 32 bits.",
+            },
+        ],
+    })],
+)
+
+fixture_arms_checks(
+    name = "hidden_probe_check",
+    archs = BUILT_ARCHS,
+    declarations = ":hidden_probe_declarations",
+    family = "hidden_probe",
+)
+
+kernel_arms(
+    name = "weight_probe",
+    arms_file = "//tests/integration/fixtures:weight_probe_arm_rows.json",
+    built_archs = BUILT_ARCHS,
+    impls = ["blackwell"],
+    includer = "the producer backward weight probe",
+    key = PRODUCE_PREFILL_BACKWARD_WEIGHT_KEY,
+    unit = json.encode({
+        "arm_header": "produce_prefill_backward/blackwell/produce_prefill_backward_weight_arm.cuh",
+        "define": "FSLA_WEIGHT_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": [":pullback_headers"],
+    }),
+)
+
+write_file(
+    name = "weight_probe_declarations",
+    out = "weight_probe.declarations.json",
+    content = [json.encode({
+        "strict": True,
+        "declarations": [
+            {
+                "kernel": "fsla::produce_prefill_backward::blackwell::weight_kernel<",
+                "rule": "expansion_slow_call",
+                "allow": 2,
+                "reason": "The two compiler TMEM deallocation traps are on the error paths at CTA exit.",
+            },
+            {
+                "kernel": "fsla::produce_prefill_backward::blackwell::weight_kernel<",
+                "rule": "expansion_wide_integer",
+                "allow": 1,
+                "reason": "One offset into the partial planes at the drain boundary. Plane sizes retain the full parameter address width.",
+            },
+        ],
+    })],
+)
+
+fixture_arms_checks(
+    name = "weight_probe_check",
+    archs = BUILT_ARCHS,
+    declarations = ":weight_probe_declarations",
+    family = "weight_probe",
+)
+
+cuda_unit(
+    name = "activation_atom_unit",
+    srcs = ["//tests/integration/fixtures:activation_atom_probe.cu"],
+    archs = _PROBE_ARCHS,
+    copts = _PROBE_COPTS + ["-std=c++20"],
+    deps = ["//csrc/fsla:headers"],
+)
+
+cc_binary(
+    name = "activation_atom.so",
+    linkshared = True,
+    deps = [
+        ":activation_atom_unit",
+        "@cuda_tools//:cuda_runtime_static",
+    ],
+)
+
+cc_binary(
+    name = "pullback_probe.so",
+    srcs = [
+        "//tests/integration/fixtures:activation_probe.cpp",
+        "//bazel:torch_libraries",
+    ],
+    copts = ["-std=c++20"],
+    linkshared = True,
+    deps = [
+        ":pullback_headers",
+        "//bazel:cuda_headers",
+        "//bazel:torch_headers",
+        ":activation_probe_arm_set",
+        ":bias_probe_arm_set",
+        ":hidden_probe_arm_set",
+        ":weight_probe_arm_set",
+        "@cuda_tools//:cuda_runtime_static",
+    ],
+)
+
+warpline_listing(
+    name = "pullback_listing",
+    arch = "sm_%s" % BUILT_ARCHS[0],
+    library = ":pullback_probe.so",
+    toolkit = "@cuda_tools//:toolkit",
+)
+
 #: THE FIXTURE'S ARMS AS WARPLINE READS THEM: each built architecture's static manifest of the arms' objects (warpline's
 #: `warpline_check`, a manifest an arm merged into `fixture_arms_check_sm_<arch>.manifest.json`; its comparison is no output asked
 #: for), whose kernels bazel/tests/test_arm_family.py reads: each arm carried once, its own
@@ -300,6 +494,13 @@ arm_switch_probes(
         "empty": [],
     },
     sources = "//tests/integration/fixtures:arm_switch_probe.cpp",
+)
+
+cc_binary(
+    name = "producer_panel",
+    srcs = ["//tests/integration/fixtures:producer_panel.cpp"],
+    copts = ["-std=c++20"],
+    deps = ["//csrc/fsla:headers"],
 )
 
 #: a stamped arm's host half of its launch's binding (`common/stamp_rows.cuh`), driven a line at a time with no device

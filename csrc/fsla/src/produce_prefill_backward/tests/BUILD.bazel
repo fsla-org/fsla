@@ -1,7 +1,385 @@
 """Inputs to the isolated backward comparison."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//bazel:defs.bzl", "tree_part")
+load("@fsla_devtools//bazel:defs.bzl", "timing_entry")
+load("//bazel:defs.bzl", "device_sanitize", "device_session", "timing_bundle", "tree_part")
+load("//measure:backward.bzl", "BACKWARD_CLIMB", "BACKWARD_TIMING")
+load("//bazel:measurements.bzl", "SANITIZE_DATA", "SANITIZE_MEMORY_GB", "TIME_NEEDS")
+load("//tests:tier.bzl", "DEVICE_NEEDS", "cpu_test", "device_test")
+
+exports_files(glob(["*.py"]), visibility = ["//:__subpackages__"])
+
+cpu_test(
+    name = "test_weight",
+    data = [
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_hidden",
+    data = [
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_activation",
+    data = [
+        "//:pyproject.toml",
+        "//fsla/operands:masks",
+        "//fsla/ops:produce",
+        "//fsla/routing:producer",
+        "//fsla/routing:types",
+        "//tests:conftest.py",
+        "//tests/oracle:stored_vjp.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+device_test(
+    name = "test_activation_device",
+    file = "test_activation_device",
+    timeout = "short",
+    data = [
+        ":test_activation.py",
+        ":activation_subject.py",
+        "//:library",
+        "//measure:backward",
+        "//measure/cells:init",
+        "//measure/cells:layer",
+        "@warpline//:facts_files",
+        "//tests:activation_atom.so",
+        "//tests:pullback_probe.so",
+        "//:pyproject.toml",
+        "//fsla/operands:masks",
+        "//fsla/ops:produce",
+        "//fsla/routing:producer",
+        "//fsla/routing:types",
+        "//tests:conftest.py",
+        "//tests/oracle:stored_vjp.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_panel",
+    data = [
+        "//:pyproject.toml",
+        "//fsla/ops:workspace",
+        "//tests:conftest.py",
+        "//tests:producer_panel",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+timing_bundle(
+    name = "activation_bundle",
+    binds = ["fsla", "fsla_cu13._C"],
+    data = [
+        ":activation_subject.py",
+        "//:library",
+        "//measure:bundle_code",
+        "//tests:pullback_probe.so",
+    ],
+)
+
+[timing_entry(
+    name = "activation_" + cell,
+    bundle = ":activation_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.activation_subject:timed",
+    params = json.encode({"arm": "producer_activation_bias"}),
+    tags = ["manual"],
+) for cell in BACKWARD_CLIMB]
+
+device_session(
+    name = "time_activation",
+    members = {cell: ":activation_" + cell for cell in BACKWARD_CLIMB},
+    needs = TIME_NEEDS,
+    split_store = True,
+)
+
+[timing_entry(
+    name = "bias_" + cell,
+    bundle = ":activation_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.activation_subject:timed",
+    params = json.encode({"arm": "producer_bias", "bias_only": True}),
+    tags = ["manual"],
+) for cell in BACKWARD_CLIMB]
+
+device_session(
+    name = "time_bias",
+    members = {cell: ":bias_" + cell for cell in BACKWARD_CLIMB},
+    needs = TIME_NEEDS,
+    split_store = True,
+)
+
+[timing_entry(
+    name = "bias_split_" + cell,
+    bundle = ":activation_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.activation_subject:timed",
+    params = json.encode({"arm": "producer_bias_split", "bias_only": True, "bias_allowance": 1048576}),
+    tags = ["manual"],
+) for cell in BACKWARD_CLIMB]
+
+device_session(
+    name = "time_bias_split",
+    members = {cell: ":bias_split_" + cell for cell in BACKWARD_CLIMB},
+    needs = TIME_NEEDS,
+    split_store = True,
+)
+
+[timing_entry(
+    name = "activation_bias_split_" + cell,
+    bundle = ":activation_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.activation_subject:timed",
+    params = json.encode({"arm": "producer_activation_bias_split", "bias_allowance": 1048576}),
+    tags = ["manual"],
+) for cell in BACKWARD_CLIMB]
+
+device_session(
+    name = "time_activation_bias_split",
+    members = {cell: ":activation_bias_split_" + cell for cell in BACKWARD_CLIMB},
+    needs = TIME_NEEDS,
+    split_store = True,
+)
+
+device_sanitize(
+    name = "sanitize_activation",
+    tests = [
+        "csrc/fsla/src/produce_prefill_backward/tests/test_activation_device.py::test_saved_planes[routing6]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_activation_device.py::test_saved_planes[routing7]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_activation_device.py::test_bias_refill_and_tail[9]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_activation_device.py::test_bias_split[7]",
+    ],
+    needs = DEVICE_NEEDS,
+    memory_gb = SANITIZE_MEMORY_GB,
+    timeout = "moderate",
+    data = SANITIZE_DATA + ["//tests:pullback_probe.so"],
+)
+
+device_test(
+    name = "test_hidden_device",
+    file = "test_hidden_device",
+    timeout = "short",
+    data = [
+        ":test_hidden.py",
+        ":activation_subject.py",
+        "//:library",
+        "//measure:backward",
+        "//measure/cells:init",
+        "//measure/cells:layer",
+        "@warpline//:facts_files",
+        ":hidden_subject.py",
+        "//tests:pullback_probe.so",
+        "//:pyproject.toml",
+        "//fsla/operands:masks",
+        "//fsla/ops:produce",
+        "//fsla/routing:producer",
+        "//fsla/routing:types",
+        "//tests:conftest.py",
+        "//tests/oracle:stored_vjp.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+timing_bundle(
+    name = "hidden_bundle",
+    binds = ["fsla", "fsla_cu13._C"],
+    data = [
+        ":hidden_subject.py",
+        ":activation_subject.py",
+        "//:library",
+        "//measure:bundle_code",
+        "//tests:pullback_probe.so",
+    ],
+)
+
+[timing_entry(
+    name = "hidden_" + cell,
+    bundle = ":hidden_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.hidden_subject:timed",
+    params = json.encode({"arm": "producer_hidden"}),
+    tags = ["manual"],
+) for cell in BACKWARD_CLIMB]
+
+device_session(
+    name = "time_hidden",
+    members = {cell: ":hidden_" + cell for cell in BACKWARD_CLIMB},
+    needs = TIME_NEEDS,
+    split_store = True,
+)
+
+device_sanitize(
+    name = "sanitize_hidden",
+    tests = [
+        "csrc/fsla/src/produce_prefill_backward/tests/test_hidden_device.py::test_hidden[case0]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_hidden_device.py::test_hidden[case3]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_hidden_device.py::test_hidden[case4]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_hidden_device.py::test_hidden[case5]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_hidden_device.py::test_hidden[case7]",
+    ],
+    needs = DEVICE_NEEDS,
+    memory_gb = SANITIZE_MEMORY_GB,
+    timeout = "moderate",
+    data = SANITIZE_DATA + ["//tests:pullback_probe.so"],
+)
+
+device_test(
+    name = "test_weight_device",
+    file = "test_weight_device",
+    timeout = "short",
+    data = [
+        ":test_weight.py",
+        ":activation_subject.py",
+        "//:library",
+        "//measure:backward",
+        "//measure/cells:init",
+        "//measure/cells:layer",
+        "@warpline//:facts_files",
+        ":weight_subject.py",
+        ":hidden_subject.py",
+        "//tests:pullback_probe.so",
+        "//:pyproject.toml",
+        "//fsla/operands:masks",
+        "//fsla/ops:produce",
+        "//fsla/routing:producer",
+        "//fsla/routing:types",
+        "//tests:conftest.py",
+        "//tests/oracle:stored_vjp.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+timing_bundle(
+    name = "weight_bundle",
+    binds = ["fsla", "fsla_cu13._C"],
+    data = [
+        ":weight_subject.py",
+        ":budget_subject.py",
+        ":hidden_subject.py",
+        ":activation_subject.py",
+        "//:library",
+        "//measure:bundle_code",
+        "//tests:pullback_probe.so",
+    ],
+)
+
+_WEIGHT_CELLS = BACKWARD_CLIMB + [BACKWARD_TIMING[-1]]
+
+[timing_entry(
+    name = "weight_%d_" % width + cell,
+    bundle = ":weight_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.weight_subject:timed",
+    params = json.encode({"width": width}),
+    tags = ["manual"],
+) for width in [64, 128] for cell in _WEIGHT_CELLS]
+
+[device_session(
+    name = "time_weight_%d" % width,
+    members = {cell: ":weight_%d_" % width + cell for cell in _WEIGHT_CELLS},
+    needs = TIME_NEEDS,
+    split_store = True,
+) for width in [64, 128]]
+
+[timing_entry(
+    name = "split_" + cell,
+    bundle = ":weight_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.weight_subject:timed",
+    params = json.encode({"width": 128, "slices": 8 if cell == BACKWARD_TIMING[-1] else 4}),
+    tags = ["manual"],
+) for cell in _WEIGHT_CELLS]
+
+device_session(
+    name = "time_split",
+    members = {cell: ":split_" + cell for cell in _WEIGHT_CELLS},
+    needs = TIME_NEEDS,
+    split_store = True,
+)
+
+[timing_entry(
+    name = "projections_%d_" % packed + cell,
+    bundle = ":weight_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.weight_subject:timed",
+    params = json.encode({"both": True, "packed": packed, "slices": 8 if cell == BACKWARD_TIMING[-1] else 4}),
+    tags = ["manual"],
+) for packed in [0, 1] for cell in _WEIGHT_CELLS]
+
+[device_session(
+    name = "time_projections_%d" % packed,
+    members = {cell: ":projections_%d_" % packed + cell for cell in _WEIGHT_CELLS},
+    needs = TIME_NEEDS,
+    split_store = True,
+) for packed in [0, 1]]
+
+[timing_entry(
+    name = "route_split_%d" % slices,
+    bundle = ":weight_bundle",
+    cells = ["@fsla_cells//:" + BACKWARD_TIMING[-1]],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.weight_subject:timed",
+    params = json.encode({"width": 128, "slices": 8, "route_slices": slices}),
+    tags = ["manual"],
+) for slices in [1, 2, 4]]
+
+device_session(
+    name = "time_route_split",
+    members = {"route_%d" % slices: ":route_split_%d" % slices for slices in [1, 2, 4]},
+    needs = TIME_NEEDS,
+    split_store = True,
+)
+
+[timing_entry(
+    name = "budget_%d_" % packed + cell,
+    bundle = ":weight_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.weight_subject:timed",
+    params = json.encode({
+        "fixed_budget": True,
+        "packed": packed,
+        "route_slices": 4 if cell == BACKWARD_TIMING[-1] else 1,
+        "slices": 8 if cell == BACKWARD_TIMING[-1] else 4,
+    }),
+    tags = ["manual"],
+) for packed in [0, 1] for cell in _WEIGHT_CELLS]
+
+[device_session(
+    name = "time_budget_%d" % packed,
+    members = {cell: ":budget_%d_" % packed + cell for cell in _WEIGHT_CELLS},
+    needs = TIME_NEEDS,
+    split_store = True,
+) for packed in [0, 1]]
+
+device_sanitize(
+    name = "sanitize_weight",
+    tests = [
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[3-64-case1]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[3-128-case0]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[3-64-case5]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[2-128-case1]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[3-128-case6]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_value_split[3-128-4]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_shared_value_panel[case0]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_shared_value_panel[case1]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_route_split_fp64[True-4]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_reusable_projection_panel[True]",
+    ],
+    needs = DEVICE_NEEDS,
+    memory_gb = SANITIZE_MEMORY_GB,
+    timeout = "moderate",
+    data = SANITIZE_DATA + ["//tests:pullback_probe.so"],
+)
 
 filegroup(
     name = "oracle_pair",
@@ -12,6 +390,19 @@ filegroup(
         "//fsla/routing:types",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+device_test(
+    name = "test_production",
+    file = "test_production",
+    timeout = "short",
+    data = [
+        ":oracle_pair",
+        "//:library",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "@warpline//:facts_files",
+    ],
 )
 
 tree_part(

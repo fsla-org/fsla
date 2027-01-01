@@ -20,15 +20,7 @@ kernel_oracle(
     name = "oracle",
     visibility = ["//:__subpackages__"],
     pair = "hardware.kernels.produce_prefill_backward.tests.oracle_pair:composed",
-    arms = [
-        arm(
-            cell,
-            owed = "The composed training operation requires all its numerical entries",
-            raises = "KernelNotBuilt: .*descriptor owed to .*produce_prefill_backward",
-            timeout_s = 180,
-        )
-        for cell in BACKWARD_ORACLE
-    ],
+    arms = [arm(cell, timeout_s = 180) for cell in BACKWARD_ORACLE],
     data = [":oracle_pair"],
 )
 

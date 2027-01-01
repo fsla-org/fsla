@@ -36,22 +36,6 @@ def _layer():
     return fsla.FSLA(fsla.Routing((5, 7), write, (read, read), bias=True), hidden_size=16, num_heads=3, d_v=5)
 
 
-def test_native_producer_backward_descriptor_refuses_unimplemented_entry():
-    family = "produce_prefill_backward"
-    tool = Path(__file__).resolve().parents[2] / "csrc/fsla/plan_tool"
-    device = ",".join(f"{k}={v}" for k, v in registry.device_point().items())
-    assert not registry.contexts(family)
-    owed = registry.owed(family)
-    assert len(owed) == 4
-    for ctx, kernels in owed:
-        facts = {k: ctx.facts[k][0] for k in registry.kernel_schema(family)}
-        call = ",".join(f"{k}={v}" for k, v in facts.items())
-        for serving in ("", *kernels):
-            run = subprocess.run([str(tool), "--kernel", family, "--device", device, "--call", call, "--serving", serving],
-                                 text=True, capture_output=True, timeout=30)
-            assert run.returncode and "OWED" in run.stderr and all(k in run.stderr for k in kernels), run.stderr
-
-
 def test_attention_backward_is_served_at_every_depth():
     tool = Path(__file__).resolve().parents[2] / "csrc/fsla/plan_tool"
     device = ",".join(f"{k}={v}" for k, v in registry.device_point().items())
@@ -70,14 +54,13 @@ def test_attention_backward_is_served_at_every_depth():
 
 @pytest.mark.cuda
 @pytest.mark.parametrize("length", [1, 65, 4160])
-def test_training_rejects_owed_descriptors_before_forward(monkeypatch, length):
+def test_training_serves_both_backward_families(length):
     layer = _layer().cuda()
-    x = torch.randn(1, length, 16, device="cuda", dtype=torch.bfloat16)
-    monkeypatch.setattr(training, "launch_prefill", lambda *a, **kw: pytest.fail("producer reached"))
-    with pytest.raises(KernelNotBuilt, match="produce_prefill_backward"):
-        layer(x)
-    with pytest.raises(KernelNotBuilt, match="produce_prefill_backward"):
-        backward.projection_descriptor(x, layer.routing, layer._weights(x), 1)
+    x = torch.randn(1, length, 16, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+    assert backward.projection_descriptor(x, layer.routing, layer._weights(x), 1).words
+    output, _ = layer(x)
+    output.sum().backward()
+    assert x.grad is not None and torch.isfinite(x.grad).all()
     with pytest.raises(BackwardNotImplemented, match="continuation"):
         layer(x, fsla.LayerContinuation(layer.new_state(1, x.device)))
 
