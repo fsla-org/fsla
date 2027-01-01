@@ -234,7 +234,7 @@ For locally built candidates, start in the directory containing both wheels and 
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-v=0.2.0
+v=0.3.0
 base="https://github.com/fsla-org/fsla/releases/download/v$v"
 core="fsla-$v-py3-none-any.whl"
 plugin="fsla_cu13-$v-cp310-abi3-linux_x86_64.whl"
@@ -251,7 +251,7 @@ python -m pip install "./$core"
 python -m pip check
 ```
 
-**B200 inference.** Use an NVIDIA driver with CUDA 13 support and the CUDA 13 PyTorch build.
+**B200 training and inference.** Use an NVIDIA driver with CUDA 13 support and the CUDA 13 PyTorch build.
 Install the two exact files together. Their metadata requires a matching pair.
 
 ```bash

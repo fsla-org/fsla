@@ -7,6 +7,7 @@ mode so a local source tree cannot shadow the installed package.
 | Example | Command | Expected output |
 | --- | --- | --- |
 | [CPU reference](../../tests/integration/cpu_reference.py) | `python -I cpu_reference.py` | `CPU reference passed` |
+| [Stateless training on B200](../../tests/integration/train_layer.py) | `python -I train_layer.py` | `Stateless backward passed` |
 | [Stateful layer on B200](../../tests/integration/stateful_layer.py) | `python -I stateful_layer.py` | `Stateful layer passed` |
 | [Direct operations on B200](../../tests/integration/low_level.py) | `python -I low_level.py` | `Low-level inference passed` |
 
@@ -34,7 +35,15 @@ the results are 2 / (1 + ε) and (2 + 6) / (2 + ε). The final four slots hold (
 The function returns a pair of FP64 tensors. With the default `output_final_state=False`, the second
 item is `None`. Pass a returned tensor as `initial_state` for another reference call. Keep examples
 small because the reference expands the entire grid for each token. Its optional
-[decay](../specs/interface/decay.md) and autograd support apply to the reference only.
+[decay](../specs/interface/decay.md) applies to the reference only.
+
+## Differentiate a full sequence
+
+The training example runs the CUDA layer on a 65-token batch in training mode. It calls
+`loss.backward()` on the mean squared output and checks the input and parameter gradients.
+Each call starts from an empty state. Supply the entire sequence without a continuation.
+The layer handles any internal splitting. To accumulate gradients across independent batches,
+call backward on each loss before the optimizer step.
 
 ## Keep one continuation per sequence
 
@@ -108,12 +117,12 @@ Read the release notes before upgrading. Keep the core and plugin versions
 identical and rebuild live state from the input prefix after upgrading. Internal modules,
 producer helpers and serialized kernel buffers carry no such compatibility guarantee.
 
-For a reproducible failure on the CPU reference or the B200 inference configuration, open a
+For a reproducible failure on the CPU reference or the B200 training or inference configuration, open a
 [project issue](https://github.com/fsla-org/fsla/issues). Include the smallest script and seed,
 expected and observed outputs, package versions, OS, card and driver where relevant, routing,
 tensor shapes, dtypes and call boundaries. Specify whether the state started empty or already
 contained a prefix. Downstream adapters have their own interfaces and support policies.
 
 From source, run `bazel test --config=gate //tests/integration:test_examples //fsla/tests:test_api_contract`
-for the host checks. On a configured B200 worker, the corresponding inference test is
+for the host checks. On a configured B200 worker, the corresponding training and inference test is
 `bazel test --gpu_work //tests/integration:test_examples_device`.

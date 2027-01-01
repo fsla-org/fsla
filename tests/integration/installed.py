@@ -57,7 +57,7 @@ def main() -> None:
     if sys.argv[2] == "device":
         assert torch.cuda.device_count() == 1 and "B200" in torch.cuda.get_device_name(0)
         print(torch.cuda.get_device_properties(0))
-        for script in ("stateful_layer.py", "low_level.py"):
+        for script in ("stateful_layer.py", "low_level.py", "train_layer.py"):
             runpy.run_path(str(here / script), run_name="__main__")
             torch.cuda.synchronize()
         for module, filename in (("_C", "_C.abi3.so"), ("_build_config", "_build_config.py")):

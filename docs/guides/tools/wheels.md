@@ -54,7 +54,8 @@ Use the same clean commit and wheel directory throughout. The commands below pas
 to Bazel as a repository input. The [installed checks](../../../tests/integration/installed.py)
 verify both archive hashes, install the pair offline in a fresh sandbox with the graph's pinned
 dependencies and compare every runtime file to its archive. The host check runs the FP64 example.
-The B200 check also runs stateful prefill, extension, decode and the direct operations. It verifies
+The B200 check also differentiates a stateless batch, checks the input and parameter gradients
+and runs stateful prefill, extension, decode and the direct operations. It verifies
 the loaded extension and build record paths. The host installation matrix above checks dependency
 resolution separately.
 
@@ -65,6 +66,6 @@ bazel test --gpu_work --jobs=1 --repo_env=FSLA_WHEEL_DIR="$WHEEL_DIR" --test_out
 
 The release selection includes integration tests, kernel and composed oracles, the carry
 planner oracle, the training reference and device checks, sanitizer tests and the installed device test.
-A declared missing kernel must produce its expected refusal. Report those cases separately
-from numerical passes. Only forward inference is supported. Source tests can carry instrumentation
+Training covers stateless prefill. Continuation and decode support inference only.
+Source tests can carry instrumentation
 or a different descriptor set. Keep their results separate from the installed archive checks.

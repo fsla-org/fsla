@@ -22,9 +22,9 @@ fraction ~0.96 → ~0.09 in training), so fixed fixtures answer their question a
 cells make the covered regimes named and the uncovered ones visible.
 
 Integration tests check wiring, dispatch and state flow. The [public examples](examples.md) exercise
-the FP64 reference, the stateful layer and the direct ops. The CUDA layer is inference-only.
-Cover refusal of gradient-bearing calls and training mode as well as stateless prefill, continuation
-and single-token decode. Use the oracle tier to evaluate numerical errors.
+the FP64 reference, stateless training, stateful inference and the direct ops. Check gradient
+flow through stateless prefill and refusal of training with a continuation. Exercise prompt
+extension and single-token decode in evaluation mode with gradients disabled. Use the oracle tier to evaluate numerical errors.
 
 ## The oracle tier — semantics
 

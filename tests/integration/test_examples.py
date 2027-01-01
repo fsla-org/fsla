@@ -45,6 +45,6 @@ def test_public_operands() -> None:
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize("script", ["stateful_layer.py", "low_level.py"])
-def test_inference(script: str) -> None:
+@pytest.mark.parametrize("script", ["stateful_layer.py", "low_level.py", "train_layer.py"])
+def test_cuda_example(script: str) -> None:
     runpy.run_path(str(Path(__file__).with_name(script)), run_name="__main__")

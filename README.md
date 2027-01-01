@@ -18,22 +18,31 @@ checksum verification. Install PyTorch first. Choose the wheels for the same ver
 - **FP64 CPU reference** — Install the pure Python `fsla` wheel with PyTorch and einops. Save
   [cpu_reference.py](tests/integration/cpu_reference.py) and run `python -I cpu_reference.py`.
   It checks two outputs and the state against hand calculations and prints `CPU reference passed`.
-- **B200 inference** — Use Linux x86-64 with CUDA 13 PyTorch and install both `fsla` and the
+- **B200 training and inference** — Use Linux x86-64 with CUDA 13 PyTorch and install both `fsla` and the
   matching `fsla-cu13` plugin. The plugin ships native `sm_100a` code without PTX.
   An unsupported device or a missing plugin raises an error. There is no automatic CPU fallback.
 
-The **v0.2.0 wheels support inference only**. For training, build from [source](docs/guides/setup.md).
+Use the v0.3.0 wheel pair for stateless training and stateful inference. For a local build,
+follow the [source instructions](docs/guides/setup.md).
 
 For the B200 pair, install the matching CUDA 13 build of PyTorch first. Then use the versioned
 requirements file, which checks both wheel hashes and lets pip resolve dependencies.
 
 ```sh
-python -m pip install -r https://github.com/fsla-org/fsla/releases/download/v0.2.0/b200.txt
+python -m pip install -r https://github.com/fsla-org/fsla/releases/download/v0.3.0/b200.txt
 python -m pip check
 ```
 
 Wheel users need no compiler or Bazel.
 The repository does not support `pip install .`.
+
+## Train on a full sequence
+
+Run [train_layer.py](tests/integration/train_layer.py) on a B200 to check gradients with the installed
+wheels. For each independent batch, use `layer.train()` and pass BF16 hidden states without a continuation.
+The layer returns the projected output and a continuation whose state is `None`. Compute a scalar loss
+from the output and call `loss.backward()`. Gradients flow to the inputs if requested and to the trainable
+parameters. Stateful continuation and single-token decode are inference operations.
 
 ## Continue a prompt on B200
 
@@ -133,7 +142,7 @@ The table describes build coverage. For observed results, match the code revisio
 routing and measurement boundary in [fsla-results](https://github.com/fsla-org/fsla-results).
 [fsla-bench](https://github.com/fsla-org/fsla-bench) runs the comparisons. The
 [measurement guide](docs/guides/measurement.md) explains what each timing includes. The CPU example
-checks the math. The two [GPU examples](docs/guides/examples.md) check API usage and finite outputs.
+checks the math. The [GPU examples](docs/guides/examples.md) check inference and gradient flow.
 These checks do not measure performance.
 
 ## Development
@@ -176,7 +185,7 @@ separately when referring to the method. The [original v0.1 draft](https://doi.o
   title   = {{FSLA}: Factored Sparse Linear Attention kernels},
   author  = {Bottum, Blake},
   year    = {2026},
-  version = {0.2.0},
+  version = {0.3.0},
   url     = {https://github.com/fsla-org/fsla}
 }
 
