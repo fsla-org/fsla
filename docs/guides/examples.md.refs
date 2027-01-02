@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "2c3fa8f71c83", "reviewed": true, "sha256": "a199f0a0b885cd4c", "target": "docs/guides/building.md#wheels"}
+{"pinned_at": "edc31df49258", "reviewed": true, "sha256": "833000b4a3fd15eb", "target": "docs/guides/building.md#wheels"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/guides/configuration.md"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/specs/interface/continuation.md"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/specs/interface/decay.md"}

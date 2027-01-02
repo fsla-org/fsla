@@ -52,7 +52,7 @@ From 1.0 onward, breaking public API changes require a major version.
 | oracle | `naive_fsla` | STABLE signature, EXACT semantics — it is the definition |
 """
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 
 from typing import TYPE_CHECKING
 

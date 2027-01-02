@@ -2,12 +2,12 @@
 {"pinned_at": "f0c97df16604", "reviewed": true, "sha256": "", "target": ".github/CONTRIBUTING.md"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "LICENSE"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "NOTICE"}
-{"pinned_at": "2c3fa8f71c83", "reviewed": true, "sha256": "d572bf50050a9be8", "target": "README.md#citation"}
+{"pinned_at": "edc31df49258", "reviewed": true, "sha256": "fe378eb0d018adb8", "target": "README.md#citation"}
 {"pinned_at": "6fb0f467fa46", "reviewed": true, "sha256": "1fc3ac90b496e518", "target": "README.md#evidence"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "bazel"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "csrc/fsla"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "docs/README.md"}
-{"pinned_at": "2c3fa8f71c83", "reviewed": true, "sha256": "a199f0a0b885cd4c", "target": "docs/guides/building.md#wheels"}
+{"pinned_at": "edc31df49258", "reviewed": true, "sha256": "833000b4a3fd15eb", "target": "docs/guides/building.md#wheels"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/guides/configuration.md"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/guides/examples.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/guides/implementing-a-kernel.md"}
